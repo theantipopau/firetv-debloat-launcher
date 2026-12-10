@@ -1,12 +1,13 @@
 # Home Assistant integration (optional)
 
-The launcher works on its own. With Home Assistant (HA) you also get an info panel, "keep watching" cards from Plex,
+The launcher works on its own. With Home Assistant (HA) you also get an info and action panel, "keep watching" cards from Plex,
 alert cards over any app, a sleep timer and a nightly reboot. Nothing on the TV holds a token: the TV only reads two small
 JSON files that HA writes into its public `www` folder, and HA talks to the TV through its built-in
 **Android Debug Bridge** integration.
 
 ```
-HA automation --writes--> /config/www/tvhome.json -----> launcher polls every 15 s   (info panel + Home-button cover)
+HA automation --writes--> /config/www/tvhome.json -----> launcher polls every 15 s   (info and action panel + cover)
+                                                              every 3 s while the panel is open
 HA script     --writes--> /config/www/tvhome_keep.json -> launcher polls every 5 min (continue watching)
 HA script     --writes--> /config/www/tvhome_new.json  -> same poll          (live now + new on Plex)
 HA scripts    --adb broadcast--> TV ----------------------> alert card over whatever is playing
@@ -25,7 +26,8 @@ This gives `media_player.<name>` which the scripts below use. If the TV's IP cha
 4. Developer tools > YAML > Check configuration, then restart HA once (a new `shell_command` needs a restart).
 5. In the launcher config set `ha_json_url` to `http://<ha-ip>:8123/local/tvhome.json`, `keep_json_url` to
    `http://<ha-ip>:8123/local/tvhome_keep.json` and (optionally) `new_json_url` to
-   `http://<ha-ip>:8123/local/tvhome_new.json`, then rebuild and reinstall.
+   `http://<ha-ip>:8123/local/tvhome_new.json`. For pressable chips, set `ha_action_url` to the action
+   webhook below. Rebuild and reinstall.
 
 ## 3. The info panel (`tvhome.json`)
 Keys (all optional; an empty or missing value hides that tile):
@@ -43,13 +45,20 @@ Keys (all optional; an empty or missing value hides that tile):
 | `sunrise_at`, `sunset_at` | `1793239200` | one line: "Sunrise 6:12 AM · Sunset 6:12 PM", in the TV's 12/24-hour format |
 | `energy_today`, `battery_left` | `46.7`, `8 h 38 m` | one line "46.7 kWh today · 9 h left", the runway rounded to whole hours |
 | `people`, `people_names` | `1`, `Matt` | last line: "Matt is home", "Matt & Caitlyn are home", "1 person home" - hidden when you have no person entities |
+| `alert` | `Washing done` | one amber pill beside the greeting; bins due tonight make their own |
+| `actions` | see "Quick actions" | up to four pressable chips in the sheet |
+| `spark` | `[0, 0.4, 1.8, ...]` | solar kW, oldest first; the energy card's curve |
 | `media_title`, `media_artist`, `media_art` | `Do I Wanna Know?`, `Arctic Monkeys · Lounge`, a URL | the now-playing card on the Tizen dashboard; empty hides it |
 | `eth_mbps` | `1000` | the Ethernet pill's link rate, used only when the TV cannot read its own |
 | `ages` | `{"solar": 2400}` | a value older than 15 minutes dims to 40% and its label becomes `40m ago` |
 
 The panel is a frosted sample of the wallpaper, the values are white, the labels are white at 60%, and exactly one
-accent colour (amber) is used - only where something needs attention (bins due, rain on the way). Values in kW are
-rounded to one decimal place.
+accent colour (amber) is used - only where something needs attention (bins due, rain on the way, an action that is
+on). Values in kW are rounded to one decimal place. The sheet polls every 15 seconds, and every **3 seconds while it
+is open**; a changed temperature or energy figure pulses where it stands.
+
+The sheet reads top to bottom: the large temperature, the action grid, one wide energy card (solar now, the day's
+curve, battery and house), three larger tiles (inside, air con, bins), then the weather and calendar lines.
 
 The weather line only appears once your snapshot sends `wind`, `humidity`, `sunrise_at` or `sunset_at`; the solar
 line once it sends `energy_today`; the last line once it sends `people`. Nothing has to be there: a line
@@ -79,6 +88,56 @@ recognised gigabit part wins.
 
 The same file feeds the cover screen shown right after you press Home.
 Update speed is limited by your sensors (cloud inverter integrations often update every 5 minutes; local Modbus/MQTT is much faster).
+
+### Quick actions
+Set `ha_action_url` in the launcher config to one webhook. The snapshot may then carry up to four actions:
+```json
+"actions": [
+  {"id": "lights_lounge", "label": "Lights", "sub": "2 on", "icon": "light", "active": true},
+  {"id": "garage", "label": "Garage", "sub": "Closed", "icon": "garage", "active": false},
+  {"id": "aircon", "label": "Air con", "sub": "Cool 23", "icon": "ac", "active": true},
+  {"id": "movie", "label": "Movie", "sub": "Scene", "icon": "scene", "active": false}
+]
+```
+The panel draws them as a 2x2 grid. OK on a chip POSTs `{"id":"lights_lounge"}` to `ha_action_url`, then reads the
+snapshot again. `active` tints the chip amber. Icons: `light`, `ac`, `garage`, `scene`, `lock`, `power`, `ps5`;
+an unknown name gets the power mark. The launcher also adds a PS5 chip when `ps5_url` is set, so a profile with only
+that webhook still has one action.
+
+Give the webhook one automation that chooses on the id:
+```yaml
+automation:
+  - alias: "TV home actions"
+    triggers:
+      - trigger: webhook
+        webhook_id: tvhome_action_x7Rq2      # must match ha_action_url
+        allowed_methods: [POST]
+    actions:
+      - choose:
+          - conditions: "{{ trigger.json.id == 'lights_lounge' }}"
+            sequence:
+              - action: light.toggle
+                target: {entity_id: light.lounge}
+          - conditions: "{{ trigger.json.id == 'garage' }}"
+            sequence:
+              - action: cover.toggle
+                target: {entity_id: cover.garage}
+          - conditions: "{{ trigger.json.id == 'aircon' }}"
+            sequence:
+              - action: climate.set_hvac_mode
+                target: {entity_id: climate.lounge}
+                data: {hvac_mode: cool}
+          - conditions: "{{ trigger.json.id == 'movie' }}"
+            sequence:
+              - action: scene.turn_on
+                target: {entity_id: scene.movie}
+```
+Change the entities and the webhook id. A `ps5_url` webhook receives `{"id":"ps5"}` and should wake the console;
+leave it to the existing PS5 automation if it ignores a JSON body.
+
+`alert` is a one-off string for the amber pill beside the greeting. When it is empty, bins due tonight or today make
+"Bins tonight" on their own. `spark` is optional: give it up to 96 solar kW values, oldest first, and the energy card
+draws that curve. Without it the TV keeps its own one-minute samples for a rolling day and draws the last six hours.
 
 ## 4. Keep watching, live now and new on Plex
 Add to `secrets.yaml` (never commit it):

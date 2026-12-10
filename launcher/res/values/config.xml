@@ -56,6 +56,14 @@
          Empty = no button. Example: http://homeassistant.local:8123/api/webhook/tvhome_key_x7Rq2 -->
     <string name="aerial_url" translatable="false"></string>
 
+    <!-- Interactive Home Assistant actions: one webhook that accepts a POST body {"id":"..."}.
+         The snapshot's "actions" array names up to four chips. Empty = no chips from the snapshot,
+         but a set ps5_url still adds its own PS5 chip. Example:
+         http://homeassistant.local:8123/api/webhook/tvhome_action_x7Rq2 -->
+    <string name="ha_action_url" translatable="false"></string>
+    <!-- Home Assistant webhook that wakes the PS5; adds a PS5 chip to the action strip. -->
+    <string name="ps5_url" translatable="false"></string>
+
     <!-- Greeting shows "Good evening, <family_name>"; the date line ends with <device_name>. Both optional. -->
     <string name="family_name" translatable="false"></string>
     <string name="device_name" translatable="false"></string>

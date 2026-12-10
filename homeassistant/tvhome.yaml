@@ -143,6 +143,25 @@ automation:
               battery: "{{ (now() - states.sensor.battery_soc.last_updated).total_seconds() | int(0) }}"
               house: "{{ (now() - states.sensor.house_power.last_updated).total_seconds() | int(0) }}"
               inside: "{{ (now() - states.sensor.living_room_temperature.last_updated).total_seconds() | int(0) }}"
+            # Optional: up to four pressable chips in the TV panel. Set ha_action_url in the
+            # launcher config to the webhook this list answers, then uncomment and edit. `active`
+            # should be a boolean so the chip can turn amber while the light or scene is on.
+            # actions:
+            #   - id: lights_lounge
+            #     label: Lights
+            #     sub: "{{ states('light.lounge') }}"
+            #     icon: light
+            #     active: "{{ is_state('light.lounge', 'on') }}"
+            #   - id: garage
+            #     label: Garage
+            #     sub: "{{ states('cover.garage') }}"
+            #     icon: garage
+            #     active: "{{ is_state('cover.garage', 'open') }}"
+            # Optional one-off amber pill beside the greeting, e.g. a finished appliance.
+            # alert: ""
+            # Optional day curve for the energy card: up to 96 solar kW values, oldest first.
+            # Without it the TV graphs its own readings from the live solar value.
+            # spark: []
       - action: shell_command.write_tvhome
         data:
           payload: "{{ snap | tojson | base64_encode }}"

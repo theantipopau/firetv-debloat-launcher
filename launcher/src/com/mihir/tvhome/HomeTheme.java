@@ -55,9 +55,9 @@ final class HomeTheme {
 
     // ---- top-right actions
     static final int ACTION_TOP = 46;
-    /** Between the round top-right buttons: tvOS spaces its controls by their own radius or so. */
-    static final int ACTION_GAP = 14;
-    static final int ACTION_SIZE = 44;
+    /** A tight cluster: the chips sit inside one glass bar, so they need less air than circles did. */
+    static final int ACTION_GAP = 4;
+    static final int ACTION_SIZE = 40;
 
     // ---- Now Showing card
     /**
@@ -210,7 +210,7 @@ final class HomeTheme {
 
     // ---- backdrop: two gradients, nothing else
     static GradientDrawable leftWash() {
-        return horizontal(new int[]{0x8C000000, 0x26000000, 0x00000000});
+        return horizontal(new int[]{0x99000000, 0x33000000, 0x00000000});
     }
 
     /** Deep enough that the dock and the card text hold up over snow, sky and surf. */

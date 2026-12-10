@@ -3,6 +3,29 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.6 — 2026-12-10
+
+### Added
+- **The Home Assistant panel can act, not only report.** A snapshot may carry up to four
+  `actions` (id, label, icon, active), and the sheet shows them as a 2x2 grid. OK POSTs
+  `{"id":"..."}` to the one `ha_action_url` webhook, then refreshes the sheet. A profile's
+  `ps5_url` adds a PS5 chip by itself. Focus stays inside the grid, so the D-pad cannot wander
+  behind the sheet.
+- **One amber alert pill** beside the greeting for `alert` (washing, door, anything) and for bins
+  due tonight. It replaces the duplicate bins line while it is up.
+- **An energy card with a day's shape.** Solar, battery and house share one wide card; the solar
+  curve is drawn from the snapshot's optional `spark` array or from the TV's own last six hours of
+  readings. Inside, air con and bins are three larger tiles below it.
+
+### Changed
+- The sheet polls every 3 seconds while it is open (15 seconds at rest), and a changed
+  temperature or energy figure pulses in place. One fetch is in flight at a time, and the Plex
+  keep-watching feed keeps its own five-minute clock instead of riding the faster panel poll.
+- The four top-right controls are one quiet glass cluster instead of four loose circles, and the
+  left wallpaper wash is deeper behind bright skies.
+- The energy card puts the day's total on its lower line, not beside the 26sp live figure, where a
+  large total touched it.
+
 ## 1.7.5 — 2026-12-10
 
 ### Added

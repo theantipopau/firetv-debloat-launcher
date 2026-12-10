@@ -12,6 +12,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -184,20 +185,36 @@ public class MainActivity extends Activity {
     /** The snapshot on screen; the settings sheet re-applies it when a preference changes. */
     private JSONObject lastHa;
     private Frost haFrost;
-    private TextView haBig, haSub, haWeather, haForecast, haSun, haSolar, haRain, haNext, haPeople;
-    private View haWeatherRow, haForecastRow, haSunRow, haSolarRow, haRainRow, haNextRow, haPeopleRow;
-    private ImageView haSolarIcon;
-    // Six tiles in two rows of three: solar, battery, house load / inside, AC, bins.
-    private static final String[] HA_KEYS = {"solar", "battery", "house", "inside", "ac", "bins"};
-    private static final String[] HA_LABELS = {"Solar", "Battery", "Home", "Inside", "AC", "Bins"};
-    private static final int[] HA_ICONS = {R.drawable.ic_solar, R.drawable.ic_battery, R.drawable.ic_house,
-            R.drawable.ic_thermo, R.drawable.ic_ac, R.drawable.ic_bins};
-    private final View[] haTileBox = new View[6];
-    private final TextView[] haTileValue = new TextView[6];
-    private final TextView[] haTileLabel = new TextView[6];
-    private final ImageView[] haTileIcon = new ImageView[6];
-    /** A row whose three cells are all empty is taken out of the sheet rather than left as a gap. */
-    private final View[] haTileRows = new View[2];
+    private TextView haBig, haSub, haWeather, haForecast, haSun, haRain, haNext, haPeople;
+    private View haWeatherRow, haForecastRow, haSunRow, haRainRow, haNextRow, haPeopleRow;
+    /** One wide energy card with a day's sparkline; the old solar/battery/home tiles live here. */
+    private LinearLayout haEnergyCard;
+    private TextView haEnergyLabel, haEnergyValue, haEnergySub;
+    private Spark haSpark;
+    /** The action strip: up to four pressable commands, written into the snapshot by HA. */
+    private LinearLayout haActions;
+    private String haActionsSig = "";
+    private long lastActionAt;
+    /** One row of three bigger tiles: inside, air con, bins. */
+    private static final String[] HA_KEYS = {"inside", "ac", "bins"};
+    private static final String[] HA_LABELS = {"Inside", "Air con", "Bins"};
+    private static final int[] HA_ICONS = {R.drawable.ic_thermo, R.drawable.ic_ac, R.drawable.ic_bins};
+    private final View[] haTileBox = new View[3];
+    private final TextView[] haTileValue = new TextView[3];
+    private final TextView[] haTileLabel = new TextView[3];
+    private final ImageView[] haTileIcon = new ImageView[3];
+    private View haTileRow;
+    /** The alert pill in the greeting row. */
+    private TextView alertChip;
+    private static final long HA_FAST_MS = 3000, HA_SLOW_MS = 15000;
+    private static final String HA_HIST = "solar_history";
+
+    /** One quick action from the snapshot, or the built-in PS5 webhook. */
+    static final class FeedAction {
+        String id, label, sub, url;
+        int icon;
+        boolean active;
+    }
     /** The one accent colour on the home screen, and it only ever means "look at this". */
     private static final int HA_ALERT = 0xFFFFC857;
     private static final int HA_LABEL = 0x99FFFFFF;
@@ -216,12 +233,23 @@ public class MainActivity extends Activity {
     private boolean motionFull = true;
     private FrameLayout launchVeil;
     private String familyName, deviceName;
-    private int pollN;
+    /** When the Plex keep/new feeds last ran; their clock is five minutes, not the panel's. */
+    private long lastFeedAt;
+    /** One HA fetch at a time: a slow response must never land on a newer snapshot. */
+    private boolean haInFlight;
+    private long haRequestSeq, haAppliedSeq;
     private final Runnable haPoll = new Runnable() {
         @Override public void run() {
             fetchHa();
-            if (pollN++ % 20 == 0) { fetchNow(); fetchKeep(); }
-            handler.postDelayed(this, 15000);
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastFeedAt >= 5 * 60 * 1000L) {
+                lastFeedAt = now;
+                fetchNow();
+                fetchKeep();
+            }
+            // The sheet is a live control surface: while it is open, a change made on a phone
+            // should show up before the viewer looks back up, not fifteen seconds later.
+            handler.postDelayed(this, haOpen ? HA_FAST_MS : HA_SLOW_MS);
         }
     };
 
@@ -705,7 +733,8 @@ public class MainActivity extends Activity {
         statusBlock.setOnFocusChangeListener((v, has) -> {
             bg.setColor(has ? 0x14FFFFFF : Color.TRANSPARENT);
             if (statusHint != null)
-                statusHint.animate().alpha(has ? 1f : 0f)
+                statusHint.animate().alpha(has && (alertChip == null
+                        || alertChip.getVisibility() != View.VISIBLE) ? 1f : 0f)
                         .setDuration(HomeTheme.MS_FOCUS).start();
         });
 
@@ -721,6 +750,26 @@ public class MainActivity extends Activity {
         greetRow.setGravity(Gravity.CENTER_VERTICAL);
         greetRow.setClipChildren(false);
         greetRow.addView(greet, new LinearLayout.LayoutParams(0, -2, 1f));
+        // A single amber pill beside the greeting: bins tonight, the washing, a door. It costs no
+        // height, and it is the one accent on screen until the viewer opens the sheet.
+        alertChip = text(Typo.CAPTION, "sans-serif-semibold", HA_ALERT);
+        alertChip.setSingleLine(true);
+        alertChip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        alertChip.setIncludeFontPadding(false);
+        alertChip.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable alertBg = new GradientDrawable();
+        alertBg.setCornerRadius(dp(14));
+        alertBg.setColor(0x3DFFC857);
+        alertBg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), 0x59FFC857);
+        alertChip.setBackground(alertBg);
+        alertChip.setPadding(dp(10), dp(4), dp(11), dp(4));
+        // A long alert must not eat the greeting beside it; it gets one ellipsis instead.
+        alertChip.setMaxWidth(dp(180));
+        alertChip.setOnClickListener(v -> openHa());
+        alertChip.setVisibility(View.GONE);
+        LinearLayout.LayoutParams alertLp = new LinearLayout.LayoutParams(-2, -2);
+        alertLp.leftMargin = dp(10);
+        greetRow.addView(alertChip, alertLp);
         // A quiet hint inside the block's own highlight: it says where OK goes without adding a
         // line that would push the clock block into the Now row.
         statusHint = text(14, "sans-serif-medium", HomeTheme.TEXT_60);
@@ -877,6 +926,13 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setClipChildren(false);
+        // One quiet glass cluster instead of four loose circles: the chips keep their own focus
+        // treatment, but at rest they read as a single control, not four things asking for a look.
+        row.setPadding(dp(5), dp(5), dp(5), dp(5));
+        GradientDrawable cluster = HomeTheme.glassPill(HomeTheme.ACTION_SIZE / 2 + 5,
+                getResources().getDisplayMetrics().density);
+        glasses.add(cluster);
+        row.setBackground(cluster);
         String aerial = getString(R.string.aerial_url);
         if (!aerial.isEmpty()) {
             aerialChip = chip(R.drawable.ic_aerial, () -> "Free-to-air TV", v -> switchToAerial(aerial));
@@ -915,7 +971,9 @@ public class MainActivity extends Activity {
         b.setTag(iconRes);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(HomeTheme.ACTION_SIZE / 2));
-        bg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), HomeTheme.GLASS_EDGE);
+        // Transparent at rest: the cluster behind it carries the glass, so the four icons do not
+        // each draw their own ring inside it.
+        bg.setColor(Color.TRANSPARENT);
         b.setBackground(bg);
         chips.add(b);
         paintChip(b, iconRes, false, "");
@@ -967,7 +1025,7 @@ public class MainActivity extends Activity {
         chip.setText(text);
         chip.setCompoundDrawablePadding(text.isEmpty() ? 0 : dp(8));
         chip.setPadding(dp(12), 0, dp(text.isEmpty() ? 12 : 18), 0);
-        ((GradientDrawable) chip.getBackground()).setColor(focused ? 0xF2FFFFFF : glassColor);
+        ((GradientDrawable) chip.getBackground()).setColor(focused ? 0xF2FFFFFF : Color.TRANSPARENT);
     }
 
     // ---------------------------------------------------------------- Now Showing
@@ -2219,9 +2277,8 @@ public class MainActivity extends Activity {
         haPanel = new LinearLayout(this);
         haPanel.setOrientation(LinearLayout.VERTICAL);
         // The vertical padding is deliberately uneven: the hero's cap leaves more air above it than
-        // its digits occupy, so an even 16/16 reads as a block sitting high in the glass. 25/7 moves
-        // the text and tiles down 9dp and keeps the sum at 32, so the sheet itself never moves.
-        haPanel.setPadding(dp(24), dp(25), dp(24), dp(7));
+        // its digits occupy, so an even 16/16 reads as a block sitting high in the glass.
+        haPanel.setPadding(dp(24), dp(18), dp(24), dp(6));
         haFrost = new Frost(haPanel, dp(24), Math.max(1, dp(1)));
         haPanel.setBackground(haFrost);
         // No elevation: on API 28 the shadow of a rounded sheet is drawn as a plain rectangle, which
@@ -2236,8 +2293,6 @@ public class MainActivity extends Activity {
         Typo.numbers(haBig);
         haPanel.addView(haBig);
 
-        // Condition and "feels" share a line: the sheet has a fixed 492dp of screen on a 1080p TV,
-        // and a panel taller than that gets its last rows measured to nothing.
         haSub = text(Typo.BODY, "sans-serif-medium", 0xE6FFFFFF);
         haSub.setSingleLine(true);
         haSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2245,54 +2300,100 @@ public class MainActivity extends Activity {
 
         View rule = new View(this);
         rule.setBackgroundColor(0x1FFFFFFF);
-        haPanel.addView(rule, llp(-1, dp(1), 0, dp(12), 0, dp(10)));
+        haPanel.addView(rule, llp(-1, dp(1), 0, dp(10), 0, dp(8)));
 
-        // Bins carries "General · Tomorrow", so it gets the room; AC only ever says "Off".
-        final float[][] weights = {{1f, 1f, 1f}, {0.85f, 0.6f, 1.55f}};
-        for (int r = 0; r < 2; r++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            for (int c = 0; c < 3; c++) {
-                View tile = haTile(r * 3 + c);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, weights[r][c]);
-                p.setMargins(c == 0 ? 0 : dp(8), 0, 0, 0);
-                row.addView(tile, p);
-            }
-            haTileRows[r] = row;
-            haPanel.addView(row, llp(-1, -2, 0, 0, 0, r == 0 ? dp(10) : 0));
+        // Quick actions: up to four pressable commands from the snapshot (plus the PS5 webhook).
+        // The strip is empty and hidden until the snapshot actually offers something to press.
+        haActions = new LinearLayout(this);
+        haActions.setOrientation(LinearLayout.VERTICAL);
+        haActions.setClipChildren(false);
+        haActions.setVisibility(View.GONE);
+        haPanel.addView(haActions, llp(-1, -2, 0, 0, 0, dp(8)));
+
+        haEnergyCard = buildEnergyCard();
+        // Wrap the card around its contents: a two-line energy line plus the spark strip is
+        // taller than a fixed 108dp on some font scales, and a clipped curve reads as a bug.
+        haPanel.addView(haEnergyCard, llp(-1, -2, 0, 0, 0, dp(8)));
+
+        // One row of three bigger tiles instead of six small ones: inside, air con, bins.
+        final float[] weights = {1f, 0.9f, 1.45f};
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int c = 0; c < 3; c++) {
+            View tile = haTile(c);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, weights[c]);
+            p.setMargins(c == 0 ? 0 : dp(8), 0, 0, 0);
+            row.addView(tile, p);
         }
+        haTileRow = row;
+        haPanel.addView(row, llp(-1, -2, 0, 0, 0, dp(8)));
 
         // The weather outside, in the sheet's own line style: wind and humidity, then the sun.
         haWeather = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haWeatherRow = haLine(R.drawable.ic_wind, haWeather, 1);
-        haPanel.addView(haWeatherRow, llp(-1, -2, 0, dp(14), 0, 0));
+        haPanel.addView(haWeatherRow, llp(-1, -2, 0, dp(4), 0, 0));
         haForecast = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haForecast.setSingleLine(true);
         haForecastRow = haLine(R.drawable.ic_calendar, haForecast, 1);
-        haPanel.addView(haForecastRow, llp(-1, -2, 0, dp(5), 0, 0));
+        haPanel.addView(haForecastRow, llp(-1, -2, 0, dp(4), 0, 0));
         haSun = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haSunRow = haLine(R.drawable.ic_sun, haSun, 1);
-        haPanel.addView(haSunRow, llp(-1, -2, 0, dp(5), 0, 0));
-        haSolar = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
-        haSolarRow = haLine(R.drawable.ic_solar, haSolar, 1);
-        haSolarIcon = (ImageView) ((android.view.ViewGroup) haSolarRow).getChildAt(0);
-        haPanel.addView(haSolarRow, llp(-1, -2, 0, dp(5), 0, 0));
+        haPanel.addView(haSunRow, llp(-1, -2, 0, dp(4), 0, 0));
         haRain = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haRainRow = haLine(R.drawable.ic_rain, haRain, 2);
-        haPanel.addView(haRainRow, llp(-1, -2, 0, dp(5), 0, 0));
+        haPanel.addView(haRainRow, llp(-1, -2, 0, dp(4), 0, 0));
         haNext = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haNextRow = haLine(R.drawable.ic_calendar, haNext, 1);   // one line: the ellipsis, not a wrap
-        haPanel.addView(haNextRow, llp(-1, -2, 0, dp(5), 0, 0));
+        haPanel.addView(haNextRow, llp(-1, -2, 0, dp(4), 0, 0));
         haPeople = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haPeopleRow = haLine(R.drawable.ic_person, haPeople, 1);
-        haPanel.addView(haPeopleRow, llp(-1, -2, 0, dp(5), 0, 0));
-        // Who is home is the last line. Plex's "what is playing elsewhere" used to sit under it and
-        // pushed the sheet past the 492dp the panel has between its margins, which measured the
-        // last rows to nothing; one line of television elsewhere is not worth a clipped sheet.
+        haPanel.addView(haPeopleRow, llp(-1, -2, 0, dp(4), 0, 0));
         return haPanel;
     }
 
-    /** One cell of the sheet: icon over value over label, so three fit in 35% of the screen. */
+    /**
+     * One wide energy card: what the roof is making now, the battery and the house beside it, and
+     * the day's generation underneath. A sparkline of the last day runs through the glass; the
+     * first hours after a boot simply have no line until enough readings exist.
+     */
+    private LinearLayout buildEnergyCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(0x1FFFFFFF);
+        bg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), 0x24FFFFFF);
+        card.setBackground(bg);
+        card.setPadding(dp(12), dp(7), dp(12), dp(5));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        haEnergyLabel = text(Typo.CAPTION, "sans-serif-medium", HA_LABEL);
+        top.addView(haEnergyLabel);
+        haEnergyValue = text(26, "sans-serif-semibold", Color.WHITE);
+        Typo.numbers(haEnergyValue);
+        haEnergyValue.setSingleLine(true);
+        haEnergyValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // The headline has the whole row now: the day's total moved to the lines below, where it
+        // cannot touch the live figure.
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(0, -2, 1f);
+        vp.leftMargin = dp(8);
+        top.addView(haEnergyValue, vp);
+        card.addView(top);
+
+        // The curve gets its own strip under the words, so it is a shape to read at a glance
+        // instead of a faint scratch through the numbers.
+        haEnergySub = text(Typo.CAPTION, "sans-serif", HA_LABEL);
+        haEnergySub.setMaxLines(2);
+        haEnergySub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(haEnergySub, llp(-1, -2, 0, dp(2), 0, 0));
+        haSpark = new Spark(this);
+        card.addView(haSpark, llp(-1, dp(22), 0, dp(2), 0, 0));
+        return card;
+    }
+
+    /** One cell of the sheet: icon over a big value over its label. */
     private View haTile(int i) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -2301,14 +2402,14 @@ public class MainActivity extends Activity {
         icon.setImageResource(HA_ICONS[i]);
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(HA_LABEL));
         box.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView value = text(Typo.BODY, "sans-serif-semibold", Color.WHITE);
+        TextView value = text(22, "sans-serif-semibold", Color.WHITE);
         value.setGravity(Gravity.CENTER);
-        value.setMaxLines(2);   // "General \u00b7 Tomorrow" wraps instead of being cut
+        value.setSingleLine(true);
         value.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        value.setIncludeFontPadding(false);   // Inter's own metrics: six cells have no room to spare
+        value.setIncludeFontPadding(false);
         Typo.numbers(value);
         LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-1, -2);
-        vp.setMargins(0, dp(4), 0, 0);
+        vp.setMargins(0, dp(3), 0, 0);
         box.addView(value, vp);
         TextView label = text(Typo.CAPTION, "sans-serif", HA_LABEL);
         label.setSingleLine(true);
@@ -2328,6 +2429,10 @@ public class MainActivity extends Activity {
     private void openHa() {
         if (haPanel == null || haOpen) return;
         haOpen = true;
+        // A panel that can be acted on is worth polling quickly: one change on a phone should show
+        // here before the viewer looks back up.
+        handler.removeCallbacks(haPoll);
+        handler.post(haPoll);
         stopNowRotation();
         hideContinue();
         haScrim.setVisibility(View.VISIBLE);
@@ -2343,7 +2448,11 @@ public class MainActivity extends Activity {
         haPanel.setAlpha(0f);
         haPanel.animate().translationX(0).alpha(1f)
                 .setInterpolator(HomeTheme.ease()).setDuration(HomeTheme.MS_REVEAL).withLayer().start();
-        haPanel.requestFocus();
+        // With actions on the sheet, start on the first one: the panel is a remote, and OK should
+        // do something. With no actions it keeps its old role, and OK closes it.
+        View first = firstActionView();
+        if (first != null) first.requestFocus();
+        else haPanel.requestFocus();
     }
 
     private void closeHa() {
@@ -2387,15 +2496,27 @@ public class MainActivity extends Activity {
 
     private void fetchHa() {
         final String url = getString(R.string.ha_json_url);
-        if (url.isEmpty()) return;
+        if (url.isEmpty() || haInFlight) return;
+        haInFlight = true;
+        final long seq = ++haRequestSeq;
         new Thread(() -> {
-            final String body = Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES);
-            if (body == null) return;
+            String body = null;
+            JSONObject parsed = null;
             try {
-                final JSONObject j = new JSONObject(body);
-                getSharedPreferences("launcher", MODE_PRIVATE).edit().putString("ha_json", body).apply();   // for the Home-key cover
-                runOnUiThread(() -> showHa(j));
+                body = Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES);
+                if (body != null) parsed = new JSONObject(body);
             } catch (Exception ignored) { }
+            final JSONObject j = parsed;
+            final String raw = body;
+            runOnUiThread(() -> {
+                haInFlight = false;
+                // A newer request, if one ever ran, wins; an old body never repaints the panel.
+                if (j == null || seq < haAppliedSeq) return;
+                haAppliedSeq = seq;
+                if (raw != null) getSharedPreferences("launcher", MODE_PRIVATE).edit()
+                        .putString("ha_json", raw).apply();   // for the Home-key cover
+                showHa(j);
+            });
         }).start();
     }
 
@@ -2581,40 +2702,48 @@ public class MainActivity extends Activity {
 
         applyStatus(j, ages);
 
-        haBig.setText(j.optString("temp", "--") + "\u00B0");
+        pulseIfChanged(haBig, j.optString("temp", "--") + "\u00B0");
         String cond = capitalise(j.optString("condition", ""));
         String feels = j.optString("feels", "");
         String condition = cond.isEmpty() ? "" : feels.isEmpty() ? cond : cond + " \u00B7 Feels " + feels + "\u00B0";
-        haSub.setText(condition);
-        haSub.setVisibility(condition.isEmpty() ? View.GONE : View.VISIBLE);
+        setLine(haSub, condition);
 
+        // The energy card carries solar, battery and house in one shape, with the day's curve.
         String solar = j.optString("solar", "");
-        setHaTile(0, solar.isEmpty() ? "" : Times.kw(solar) + " kW", solar, ages, HA_LABELS[0]);
         String battery = j.optString("battery", "");
-        // Whole hours, not "29 h 15 m": on the battery's own line the minutes pushed the line past
-        // the sheet's width, and the tile's label is the one place that has to stay free for
-        // "16m ago" when the inverter goes quiet.
-        String runway = Cards.runway(j.optString("battery_left", ""));
-        setHaTile(1, battery.isEmpty() ? "" : battery + "%", battery, ages, HA_LABELS[1]);
         String house = j.optString("house", "");
-        setHaTile(2, house.isEmpty() ? "" : Times.kw(house) + " kW", house, ages, HA_LABELS[2]);
+        String runway = Cards.runway(j.optString("battery_left", ""));
+        String todayKwh = j.optString("energy_today", "");
+        updateEnergy(j, solar, battery, house, todayKwh, runway, ages, now);
+
         String inside = j.optString("inside", "");
-        setHaTile(3, inside.isEmpty() ? "" : Times.kw(inside) + "\u00B0", inside, ages, HA_LABELS[3]);
+        setHaTile(0, inside.isEmpty() ? "" : Times.kw(inside) + "\u00B0", inside, ages, HA_LABELS[0]);
         String ac = j.optString("ac", "");
-        setHaTile(4, ac.isEmpty() ? "" : capitalise(ac), ac, ages, HA_LABELS[4]);
+        setHaTile(1, ac.isEmpty() ? "" : capitalise(ac), ac, ages, HA_LABELS[1]);
         // One word of value, one line of label: "Tomorrow" over "General bins", never a wrapped cell.
         String bins = j.optString("bins", "");
         String due = Cards.binsDay(bins);
         String kind = Cards.binsKind(bins);
-        setHaTile(5, due, due.isEmpty() ? "" : bins, ages,
+        setHaTile(2, due, due.isEmpty() ? "" : bins, ages,
                 kind.isEmpty() ? "Bins" : kind + " bins");
-        alertTile(5, !due.isEmpty());
+        alertTile(2, !due.isEmpty());
 
-        for (int r = 0; r < 2; r++) {   // an all-empty row is a gap, not a row
-            boolean any = false;
-            for (int c = 0; c < 3; c++) any |= haTileBox[r * 3 + c].getVisibility() == View.VISIBLE;
-            haTileRows[r].setVisibility(any ? View.VISIBLE : View.GONE);
+        boolean anyTile = false;
+        for (int c = 0; c < 3; c++) anyTile |= haTileBox[c].getVisibility() == View.VISIBLE;
+        haTileRow.setVisibility(anyTile ? View.VISIBLE : View.GONE);
+
+        // The bins due tonight become one amber pill beside the greeting, instead of both a pill
+        // and a line. Any other one-off alert from the snapshot uses the same pill.
+        boolean binsTonight = "Tonight".equalsIgnoreCase(due) || "Today".equalsIgnoreCase(due);
+        String alert = j.optString("alert", "").trim();
+        if (alert.isEmpty() && binsTonight) {
+            // Short enough for the greeting row: the sheet's tile already names the bin kind.
+            alert = "Bins " + due.toLowerCase(Locale.US);
         }
+        setAlert(alert);
+        if (binsTonight) setStatusLine(statusBinsRow, statusBins, "", HomeTheme.ACCENT, 1f);
+
+        renderActions(j);
 
         // Outside, from the same weather entity the hero reads: wind, humidity, then the sun.
         String weather = Cards.weatherLine(j.optString("wind", ""), j.optString("wind_unit", ""),
@@ -2634,14 +2763,6 @@ public class MainActivity extends Activity {
         String sun = Cards.sunLine(riseAt, setAt, is24, java.time.ZoneId.systemDefault());
         haSunRow.setVisibility(sun.isEmpty() ? View.GONE : View.VISIBLE);
         haSun.setText(sun);
-
-        // The day's solar and how long the battery can carry the house: the two numbers a solar
-        // house plans around, in one line that fits.
-        String todayKwh = j.optString("energy_today", "");
-        String solarToday = Cards.solarLine(todayKwh, runway);
-        haSolarRow.setVisibility(solarToday.isEmpty() ? View.GONE : View.VISIBLE);
-        haSolarIcon.setImageResource(todayKwh.isEmpty() ? R.drawable.ic_battery : R.drawable.ic_solar);
-        haSolar.setText(solarToday);
 
         String rainRaw = j.optString("rain", "");
         String rain = Cards.rainLine(rainRaw);
@@ -2667,6 +2788,381 @@ public class MainActivity extends Activity {
         String people = Cards.peopleLine(j.optString("people", ""), j.optString("people_names", ""));
         haPeopleRow.setVisibility(people.isEmpty() ? View.GONE : View.VISIBLE);
         haPeople.setText(people);
+    }
+
+    /**
+     * The one wide energy card. Solar is the headline while the snapshot has it, then the battery,
+     * then the house. Two short lines below carry the other live values, the day's total and the
+     * runway; a separate strip under them draws the last day of solar readings, from the snapshot's
+     * optional {@code spark} or the TV's own samples.
+     */
+    private void updateEnergy(JSONObject j, String solar, String battery, String house,
+                              String todayKwh, String runway, JSONObject ages, long now) {
+        String label = null, value = null;
+        boolean stale = false;
+        if (!solar.isEmpty()) {
+            label = "Solar";
+            value = Times.kw(solar) + " kW";
+            stale = Times.stale(age(ages, "solar"));
+        } else if (!battery.isEmpty()) {
+            label = "Battery";
+            value = battery + "%";
+            stale = Times.stale(age(ages, "battery"));
+        } else if (!house.isEmpty()) {
+            label = "Home";
+            value = Times.kw(house) + " kW";
+            stale = Times.stale(age(ages, "house"));
+        } else if (!todayKwh.isEmpty()) {
+            label = "Solar today";
+            value = Times.kw(todayKwh) + " kWh";
+        }
+        haEnergyCard.setVisibility(label == null ? View.GONE : View.VISIBLE);
+        if (label == null) return;
+
+        haEnergyLabel.setText(label);
+        if (stale) {
+            haEnergyLabel.setAlpha(HomeTheme.STALE);
+            haEnergyValue.setAlpha(HomeTheme.STALE);
+            haEnergyValue.setText(value);
+        } else {
+            haEnergyLabel.setAlpha(1f);
+            haEnergyValue.setAlpha(1f);
+            pulseIfChanged(haEnergyValue, value);
+        }
+
+        final String low = label.toLowerCase(Locale.US);
+        // Two deliberate lines: the day's total and the battery above, the house and the runway
+        // below. The total used to sit beside the 26sp headline and touched it at 81 kWh.
+        String todayTxt = "solar today".equals(low) || todayKwh.isEmpty() ? ""
+                : Times.kw(todayKwh) + " kWh today";
+        String batteryTxt = "battery".equals(low) || battery.isEmpty() ? ""
+                : "Battery " + battery + "%";
+        String houseTxt = "home".equals(low) || house.isEmpty() ? ""
+                : "Home " + Times.kw(house) + " kW";
+        String live = joinDot(todayTxt, batteryTxt);
+        String left = joinDot(houseTxt, runway.isEmpty() ? "" : runway + " left");
+        String sub = live + (live.isEmpty() || left.isEmpty() ? "" : "\n") + left;
+        haEnergySub.setText(sub);
+        haEnergySub.setVisibility(sub.isEmpty() ? View.GONE : View.VISIBLE);
+        haSpark.setValues(sparkValues(j, now));
+    }
+
+    /** A value that changed under a 3-second poll gets a soft pulse; identical text does nothing. */
+    private void pulseIfChanged(TextView t, String s) {
+        if (s == null) s = "";
+        if (s.contentEquals(t.getText())) return;
+        t.setText(s);
+        if (!motion()) return;
+        t.animate().cancel();
+        t.setAlpha(0.45f);
+        t.animate().alpha(1f).setDuration(220).start();
+    }
+
+    /** One amber pill in the greeting row: bins tonight, the washing, a door, anything urgent. */
+    private void setAlert(String text) {
+        boolean show = text != null && !text.isEmpty();
+        // The "Details" hint is invisible at rest but still measures; hiding it gives the greeting
+        // its full width back while the amber pill sits beside it.
+        if (statusHint != null) {
+            statusHint.setVisibility(show ? View.GONE : View.VISIBLE);
+            if (show) statusHint.setAlpha(0f);
+        }
+        if (!show) {
+            alertChip.setVisibility(View.GONE);
+            return;
+        }
+        boolean changed = !text.contentEquals(alertChip.getText());
+        alertChip.setText(text);
+        int icon = text.toLowerCase(Locale.US).contains("bin") ? R.drawable.ic_bins : R.drawable.ic_bell;
+        Drawable d = getDrawable(icon).mutate();
+        d.setBounds(0, 0, dp(15), dp(15));
+        alertChip.setCompoundDrawables(d, null, null, null);
+        alertChip.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(HA_ALERT));
+        alertChip.setCompoundDrawablePadding(dp(6));
+        alertChip.setVisibility(View.VISIBLE);
+        if (changed && motion()) {
+            alertChip.animate().cancel();
+            alertChip.setScaleX(1.06f);
+            alertChip.setScaleY(1.06f);
+            alertChip.animate().scaleX(1f).scaleY(1f)
+                    .setInterpolator(HomeTheme.settle()).setDuration(HomeTheme.MS_FOCUS + 80).start();
+        }
+    }
+
+    private static String joinDot(String... parts) {
+        StringBuilder out = new StringBuilder();
+        for (String p : parts) {
+            if (p == null || p.isEmpty()) continue;
+            if (out.length() > 0) out.append(" \u00B7 ");
+            out.append(p);
+        }
+        return out.toString();
+    }
+
+    /**
+     * Builds the action strip from the snapshot's optional {@code actions} array, plus the PS5
+     * webhook when the profile sets one. The list only rebuilds when its content changes, so a
+     * focused chip survives the 3-second polls.
+     */
+    private void renderActions(JSONObject j) {
+        if (haActions == null) return;
+        List<FeedAction> list = new ArrayList<>();
+        String actionUrl = getString(R.string.ha_action_url).trim();
+        org.json.JSONArray arr = j.optJSONArray("actions");
+        if (arr != null && !actionUrl.isEmpty()) {
+            for (int i = 0; i < arr.length() && list.size() < 4; i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", "").trim();
+                if (id.isEmpty()) continue;
+                FeedAction a = new FeedAction();
+                a.id = id;
+                a.label = o.optString("label", id);
+                a.sub = o.optString("sub", "");
+                a.icon = actionIcon(o.optString("icon", ""));
+                // A template in HA can land as a real boolean or as the word "True"; both mean on.
+                a.active = o.optBoolean("active", false)
+                        || "true".equalsIgnoreCase(o.optString("active", ""));
+                a.url = actionUrl;
+                list.add(a);
+            }
+        }
+        String ps5 = getString(R.string.ps5_url).trim();
+        if (!ps5.isEmpty() && list.size() < 4) {
+            boolean seen = false;
+            for (FeedAction a : list) seen |= "ps5".equals(a.id);
+            if (!seen) {
+                FeedAction a = new FeedAction();
+                a.id = "ps5";
+                a.label = "PS5";
+                a.sub = "Wake";
+                a.icon = R.drawable.ic_gamepad;
+                a.url = ps5;
+                list.add(a);
+            }
+        }
+
+        StringBuilder sig = new StringBuilder();
+        for (FeedAction a : list) sig.append(a.id).append('|').append(a.label).append('|')
+                .append(a.icon).append('|').append(a.active).append(';');
+        if (sig.toString().equals(haActionsSig)) return;
+        haActionsSig = sig.toString();
+
+        String focusedId = null;
+        View f = getCurrentFocus();
+        if (f != null && f.getTag() instanceof FeedAction) focusedId = ((FeedAction) f.getTag()).id;
+        haActions.removeAllViews();
+        if (list.isEmpty()) {
+            haActions.setVisibility(View.GONE);
+            if (haOpen && focusedId != null) haPanel.requestFocus();
+            return;
+        }
+        haActions.setVisibility(View.VISIBLE);
+        // Two columns: four labels fit at 18sp without the ellipsis a single row needed.
+        List<View> chips = new ArrayList<>();
+        for (int i = 0; i < list.size(); i += 2) {
+            LinearLayout actionRow = new LinearLayout(this);
+            actionRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int k = i; k < Math.min(i + 2, list.size()); k++) {
+                FeedAction a = list.get(k);
+                View chip = actionChip(a);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+                if (k > i) lp.leftMargin = dp(8);
+                actionRow.addView(chip, lp);
+                chips.add(chip);
+            }
+            // A lone chip keeps its half of the grid; without the spacer it would stretch into a
+            // full-width bar, which reads as a banner rather than a button.
+            if (Math.min(i + 2, list.size()) - i == 1) {
+                actionRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+            }
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            if (i + 2 < list.size()) rlp.bottomMargin = dp(6);
+            haActions.addView(actionRow, rlp);
+        }
+        // Focus stays inside the grid: left/right inside a row, up/down between rows, edges hold.
+        int n = chips.size();
+        for (int i = 0; i < n; i++) {
+            View v = chips.get(i);
+            int rowStart = (i / 2) * 2, rowEnd = Math.min(rowStart + 1, n - 1);
+            v.setNextFocusLeftId(chips.get(i % 2 == 0 ? i : rowStart).getId());
+            v.setNextFocusRightId(chips.get(i % 2 == 0 ? rowEnd : i).getId());
+            v.setNextFocusUpId(chips.get(i >= 2 ? i - 2 : i).getId());
+            v.setNextFocusDownId(chips.get(i + 2 < n ? i + 2 : i).getId());
+        }
+        if (haOpen && focusedId != null) {
+            View again = findActionView(focusedId);
+            if (again != null) again.requestFocus();
+        }
+    }
+
+    private View firstActionView() {
+        if (haActions == null) return null;
+        for (int r = 0; r < haActions.getChildCount(); r++) {
+            View child = haActions.getChildAt(r);
+            if (child instanceof ViewGroup && ((ViewGroup) child).getChildCount() > 0)
+                return ((ViewGroup) child).getChildAt(0);
+        }
+        return null;
+    }
+
+    private View findActionView(String id) {
+        if (haActions == null) return null;
+        for (int r = 0; r < haActions.getChildCount(); r++) {
+            View child = haActions.getChildAt(r);
+            if (!(child instanceof ViewGroup)) continue;
+            ViewGroup row = (ViewGroup) child;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                View v = row.getChildAt(i);
+                if (v.getTag() instanceof FeedAction && id.equals(((FeedAction) v.getTag()).id)) return v;
+            }
+        }
+        return null;
+    }
+
+    private int actionIcon(String name) {
+        switch (name.toLowerCase(Locale.US)) {
+            case "light": case "lights": case "bulb": return R.drawable.ic_light;
+            case "ac": case "climate": case "air": return R.drawable.ic_ac;
+            case "garage": case "door": case "gate": return R.drawable.ic_garage;
+            case "scene": case "movie": case "star": return R.drawable.ic_scene;
+            case "lock": case "security": return R.drawable.ic_settings;
+            case "power": case "plug": return R.drawable.ic_power;
+            case "ps5": case "game": case "gamepad": return R.drawable.ic_gamepad;
+            default: return R.drawable.ic_power;
+        }
+    }
+
+    /** One pressable glass chip: icon over its name, with an amber edge while the thing is on. */
+    private View actionChip(final FeedAction a) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setGravity(Gravity.CENTER);
+        b.setFocusable(true);
+        b.setClickable(true);
+        b.setId(View.generateViewId());
+        b.setPadding(dp(4), dp(5), dp(4), dp(4));
+        b.setTag(a);
+        final int on = a.active ? 0x33FFC857 : 0x1FFFFFFF;
+        final int edge = a.active ? 0x80FFC857 : 0x2EFFFFFF;
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(on);
+        bg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), edge);
+        b.setBackground(bg);
+
+        final ImageView icon = new ImageView(this);
+        icon.setImageResource(a.icon);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(a.active ? HA_ALERT : 0xF2FFFFFF));
+        b.addView(icon, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        final TextView label = text(18, "sans-serif-medium", a.active ? HA_ALERT : 0xF2FFFFFF);
+        label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setGravity(Gravity.CENTER);
+        label.setIncludeFontPadding(false);
+        label.setText(a.label);
+        b.addView(label, llp(-1, -2, 0, dp(2), 0, 0));
+        b.setContentDescription(a.sub.isEmpty() ? a.label : a.label + ", " + a.sub);
+
+        b.setOnClickListener(v -> sendAction(a, b));
+        b.setOnFocusChangeListener((v, has) -> {
+            bg.setColor(has ? 0xF2FFFFFF : on);
+            bg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)),
+                    has ? 0xFFFFFFFF : edge);
+            int ink = has ? 0xFF111114 : (a.active ? HA_ALERT : 0xF2FFFFFF);
+            label.setTextColor(ink);
+            icon.setImageTintList(android.content.res.ColorStateList.valueOf(ink));
+            v.animate().scaleX(has ? 1.04f : 1f).scaleY(has ? 1.04f : 1f)
+                    .setInterpolator(has ? HomeTheme.settle() : HomeTheme.ease())
+                    .setDuration(HomeTheme.MS_FOCUS).start();
+        });
+        return b;
+    }
+
+    /** POST the action id to the HA webhook. The body carries it, so a webhook trigger can read
+     *  {@code trigger.json.id} without parsing a query string. */
+    private void sendAction(FeedAction a, View chip) {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastActionAt < 1200) return;   // a held OK is one action, not a burst
+        lastActionAt = now;
+        chip.animate().cancel();
+        chip.setAlpha(0.55f);
+        chip.animate().alpha(1f).setDuration(260).start();
+        final String body = "{\"id\":\"" + a.id.replace("\\", "").replace("\"", "") + "\"}";
+        new Thread(() -> {
+            final boolean ok = Net.postJson(a.url, body);
+            runOnUiThread(() -> {
+                if (!ok) android.widget.Toast.makeText(this, "Could not reach Home Assistant",
+                        android.widget.Toast.LENGTH_SHORT).show();
+                handler.postDelayed(this::fetchHa, ok ? 900 : 2500);
+            });
+        }).start();
+    }
+
+    /** The snapshot's own spark array if it has one, otherwise the TV's last day of samples. */
+    private float[] sparkValues(JSONObject j, long now) {
+        org.json.JSONArray a = j.optJSONArray("spark");
+        if (a != null && a.length() >= 2) {
+            int n = Math.min(a.length(), 96);
+            List<Float> vals = new ArrayList<>(n);
+            for (int i = a.length() - n; i < a.length(); i++) {
+                double v = a.optDouble(i, Double.NaN);
+                if (!Double.isNaN(v)) vals.add((float) Math.max(0, v));
+            }
+            if (vals.size() >= 2) {
+                float[] out = new float[vals.size()];
+                for (int i = 0; i < out.length; i++) out[i] = vals.get(i);
+                return out;
+            }
+        }
+        String solar = j.optString("solar", "");
+        if (!solar.isEmpty()) recordSolar(number(solar, 0), now);
+        return solarHistory();
+    }
+
+    /** One solar sample a minute, kept for a rolling day: 1440 points, about a day of shape. */
+    private void recordSolar(double value, long now) {
+        SharedPreferences p = getSharedPreferences("launcher", MODE_PRIVATE);
+        String raw = p.getString(HA_HIST, "");
+        StringBuilder out = new StringBuilder();
+        long last = 0;
+        if (raw != null) {
+            for (String part : raw.split(";")) {
+                int cut = part.indexOf(':');
+                if (cut <= 0) continue;
+                try {
+                    long t = Long.parseLong(part.substring(0, cut));
+                    float v = Float.parseFloat(part.substring(cut + 1));
+                    if (now - t > 86400) continue;
+                    if (out.length() > 0) out.append(';');
+                    out.append(t).append(':').append(v);
+                    last = t;
+                } catch (RuntimeException ignored) { }
+            }
+        }
+        if (last == 0 || now - last >= 60) {
+            if (out.length() > 0) out.append(';');
+            out.append(now).append(':').append((float) Math.max(0, value));
+            p.edit().putString(HA_HIST, out.toString()).apply();
+        }
+    }
+
+    private float[] solarHistory() {
+        String raw = getSharedPreferences("launcher", MODE_PRIVATE).getString(HA_HIST, "");
+        if (raw == null || raw.isEmpty()) return null;
+        List<Float> vals = new ArrayList<>();
+        for (String part : raw.split(";")) {
+            int cut = part.indexOf(':');
+            if (cut <= 0) continue;
+            try {
+                vals.add(Float.parseFloat(part.substring(cut + 1)));
+            } catch (RuntimeException ignored) { }
+        }
+        if (vals.size() < 2) return null;
+        int from = Math.max(0, vals.size() - 360);   // the last six hours at one a minute
+        float[] out = new float[vals.size() - from];
+        for (int i = 0; i < out.length; i++) out[i] = vals.get(from + i);
+        return out;
     }
 
     // ---------------------------------------------------------------- apps

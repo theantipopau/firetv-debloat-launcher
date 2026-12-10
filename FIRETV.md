@@ -35,8 +35,9 @@ Not affiliated with Amazon. Everything here is reversible; nothing is uninstalle
   ```
   No card at all means the overlay permission is missing (`adb shell appops set com.mihir.tvhome
   SYSTEM_ALERT_WINDOW allow`); the launcher's log (`adb logcat -s TvHome`) says which step dropped it.
-- With **Home Assistant** (optional): info panel (weather, solar, battery, house power, bins, next event),
-  "keep watching" cards from Plex, alerts, sleep timer. See [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md).
+- With **Home Assistant** (optional): info and action panel (weather, solar curve, battery, house power, bins,
+  next event; pressable chips for lights, scenes, air con and the PS5), "keep watching" cards from Plex,
+  alerts, sleep timer. See [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md).
 
 ## Install (about 10 minutes)
 1. On the Fire TV: Settings > My Fire TV > About, press OK on the device name 7 times. Then Developer Options:
