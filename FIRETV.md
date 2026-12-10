@@ -66,6 +66,7 @@ Edit [`launcher/res/values/config.xml`](launcher/res/values/config.xml) (or, to 
 | `device_name` | Shown after the date, e.g. "Living room". Empty = hidden. |
 | `dock_apps` | Main row order (package names). Find them with `adb shell pm list packages -3`. |
 | `hidden_apps` | Never shown. |
+| `launcher_only_apps` | Apps that declare only a phone `LAUNCHER` entry, so a TV app list cannot see them. `com.amazon.venezia` (the Appstore) is there by default; add Audible, Tubi and the like the same way. |
 | `ha_json_url`, `keep_json_url` | Home Assistant files. Empty = no panel / no keep-watching row. |
 | `columns` | Tiles per row in the apps list. |
 

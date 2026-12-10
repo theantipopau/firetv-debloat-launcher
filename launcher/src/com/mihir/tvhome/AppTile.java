@@ -15,7 +15,6 @@ import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
-import android.widget.TextView;
 
 /**
  * The painted part of an app tile: background, art, the glow behind a bare icon and the hairline
@@ -46,7 +45,9 @@ final class AppTile {
         } else {
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             card.addView(img, new FrameLayout.LayoutParams(-1, -1));
-            img.setPadding(px(d, 30), px(d, 10), px(d, 30), px(d, 26));
+            // The name is not drawn inside the plate: at 10sp it was unreadable from the couch and
+            // repeated the caption the card shows under focus. Banner apps never carried one.
+            img.setPadding(px(d, 30), px(d, 12), px(d, 30), px(d, 12));
             View glowDisc = new View(c);   // light pooling behind the icon
             GradientDrawable gd = new GradientDrawable();
             gd.setGradientType(GradientDrawable.RADIAL_GRADIENT);
@@ -55,16 +56,6 @@ final class AppTile {
             gd.setColors(new int[]{(0x55 << 24) | (0x00FFFFFF & app.color), 0x00000000});
             glowDisc.setBackground(gd);
             card.addView(glowDisc, 0, new FrameLayout.LayoutParams(-1, -1));
-            TextView nm = new TextView(c);
-            nm.setText(app.label);
-            nm.setTextSize(10);
-            nm.setTextColor(0xCCFFFFFF);
-            nm.setTypeface(Typo.medium(c));
-            nm.setSingleLine(true);
-            nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            nm.setGravity(Gravity.CENTER);
-            nm.setPadding(px(d, 8), 0, px(d, 8), px(d, 6));
-            card.addView(nm, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         }
 
         GradientDrawable rim = new GradientDrawable();

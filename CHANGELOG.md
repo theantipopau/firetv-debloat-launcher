@@ -3,6 +3,37 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.5 — 2026-12-10
+
+### Added
+- **Home remembers your dock app.** The app under the cursor is saved when Home is left, so a
+  cold start comes back to it instead of the first dock tile; a grid app does not move the opening
+  screen. Settings is grouped under "TV and network", "Home screen" and "Amazon" so ten rows are
+  easier to scan.
+- **The Amazon Appstore now has a tile.** Fire OS gives the Appstore only a phone `LAUNCHER`
+  entry, so the leanback app list never showed it. `launcher_only_apps` in `config.xml` names the
+  packages to add this way (the Appstore by default), and its tile opens the store's own screen
+  (`com.amazon.venezia.ade.ADEHomeActivity`) instead of Amazon's home apps grid, which this
+  launcher covers at once. The tile appears whenever the package is installed, even on a build
+  that exposes no launcher activity; `amzn://apps/android` is the second way in.
+
+### Changed
+- A non-banner app tile in the apps grid draws only its icon or name on focus: the 10sp name inside
+  the plate was unreadable from the couch and repeated the caption under the focused card.
+- **App tiles are cached per package**, so hiding, reordering or installing an app reuses the
+  decoded banners instead of loading every tile again, and a burst of package events makes one
+  rebuild instead of one per event. Both installers AOT-compile the launcher before the reboot.
+
+### Fixed
+- The cursor stays on the app you move on the main row, instead of jumping to the first tile.
+- `--ei wall 0` opened the second wallpaper: the jump advances by one photo, so the requested
+  index was off by one. Passing 0 selects the first photo now.
+- The apps grid and its heading sit on the 60dp safe margin instead of 48dp, so a TV's overscan
+  cannot cut their outer columns.
+
+Ideas from other open-source TV launchers, no code copied: cached app tiles (GlowHome), remembered
+focus (CleanYourTV), grouped Settings (LTvLauncher), batched app-list reloads (megalauncher).
+
 ## 1.7.4 — 2026-11-22
 
 ### Added

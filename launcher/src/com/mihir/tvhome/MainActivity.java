@@ -80,6 +80,8 @@ public class MainActivity extends Activity {
     private String[] dockApps;
     private final Set<String> hidden = new HashSet<>();
     private String liveTvPkg, inputPickerPkg;
+    /** Packages that declare only LAUNCHER - the Appstore and the like; see config.xml. */
+    private String[] launcherOnlyApps;
     private int cols;
 
     static final class App {
@@ -89,9 +91,13 @@ public class MainActivity extends Activity {
         Drawable art, icon;
         boolean isBanner;
         int color;
+        /** PackageManager's lastUpdateTime: the cache drops the art when the app itself changes. */
+        long updated;
     }
 
     private final Map<String, Integer> colorCache = new HashMap<>();
+    /** Tiles by package, so a rebuild reuses the decoded banners instead of loading them again. */
+    private final Map<String, App> appCache = new HashMap<>();
     private final List<View> dockCards = new ArrayList<>();
     private final List<View> gridCards = new ArrayList<>();
 
@@ -162,6 +168,10 @@ public class MainActivity extends Activity {
     /** True while this window is in front: the Home key then needs no cover to hide Amazon's home. */
     static volatile boolean visible;
     private int lastFocusedId = View.NO_ID;
+    /** Package of the app under the cursor, if one is: a rebuild puts the cursor back on it. */
+    private String focusPkg;
+    /** True while the apps grid's floor is on; the shade follows the cursor, not the scroll. */
+    private boolean shaded;
     /** The viewer has pressed a direction/OK: from then on the cursor is theirs, never moved for them. */
     private boolean userNavigated;
     private boolean firstShow = true;
@@ -218,8 +228,13 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver tick = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { updateClock(); updateWifi(); }
     };
+    /** One rebuild for a burst of package events, not one per event. */
+    private final Runnable reloadApps = this::buildApps;
     private final BroadcastReceiver packages = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { buildApps(); }
+        @Override public void onReceive(Context c, Intent i) {
+            handler.removeCallbacks(reloadApps);
+            handler.postDelayed(reloadApps, 600);
+        }
     };
 
     // ---------------------------------------------------------------- lifecycle
@@ -241,6 +256,7 @@ public class MainActivity extends Activity {
         hidden.add(getPackageName());
         liveTvPkg = getString(R.string.live_tv_package);
         inputPickerPkg = getString(R.string.input_picker_package);
+        launcherOnlyApps = getResources().getStringArray(R.array.launcher_only_apps);
         cols = getResources().getInteger(R.integer.columns);
         familyName = getString(R.string.family_name);
         deviceName = getString(R.string.device_name);
@@ -263,7 +279,12 @@ public class MainActivity extends Activity {
             }
         });
         // One place hears every focus move on the screen; the parallax is its only listener.
-        rootView.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> leanWallpaper(now));
+        // The grid's floor follows the cursor: it belongs to a grid tile, not to a chip, the block,
+        // the dock or a card. Leaving it on dimmed Home after moving back up.
+        rootView.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
+            leanWallpaper(now);
+            dimBackdrop(gridCards.contains(now));
+        });
 
         IntentFilter pf = new IntentFilter();
         pf.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -297,14 +318,8 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(haPoll);
         handler.post(haPoll);
         startNowRotation();
-        if (pendingFocusPkg != null) {   // keep the cursor on an app we just moved
-            for (View c : dockCards) if (((App) c.getTag()).pkg.equals(pendingFocusPkg)) lastFocusedId = c.getId();
-            for (View c : gridCards) if (((App) c.getTag()).pkg.equals(pendingFocusPkg)) lastFocusedId = c.getId();
-            pendingFocusPkg = null;
-        }
-        View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
-        if (last == null && !dockCards.isEmpty()) last = dockCards.get(0);
-        focusNow(last);
+        handler.removeCallbacks(reloadApps);   // the changed check below is the one rebuild
+        focusNow(homeFocusTarget());
         // Twice: once before the backdrop has loaded and once after, since a cold start can hand
         // the backdrop the first focusable slot and leave the cursor above the dock.
         handler.postDelayed(this::settleFirstFocus, 400);
@@ -315,6 +330,22 @@ public class MainActivity extends Activity {
         // New photo on return if the current one has been up for the full interval.
         if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Fire OS's boot-time "Unable to Detect Your Remote" dialog, or the Home-key cover, can
+        // hold the window focus while onResume's focus request is still pending. When it goes,
+        // put the cursor back on the app that should greet the viewer. The settle timers are not
+        // enough: they run while the window is unfocused and lose the race.
+        if (!hasFocus || userNavigated) return;
+        View now = getCurrentFocus();
+        if (now != null && now.getTag() instanceof App) return;   // a dock or grid app tile
+        if (now != null && dockCards.contains(now)) return;
+        handler.postDelayed(() -> {
+            if (!userNavigated) focusNow(homeFocusTarget());
+        }, 150);
     }
 
     @Override
@@ -336,7 +367,13 @@ public class MainActivity extends Activity {
         visible = false;
         super.onPause();
         getSharedPreferences("tvhome", 0).edit().putBoolean("foreground", false).apply();
+        // The app under the cursor should greet the viewer on the next cold start.
+        View focus = getCurrentFocus();
+        if (focus != null && focus.getTag() instanceof App)
+            getSharedPreferences("launcher", MODE_PRIVATE).edit()
+                    .putString("focus_pkg", ((App) focus.getTag()).pkg).apply();
         handler.removeCallbacks(rotateWallpaper);
+        handler.removeCallbacks(reloadApps);
         handler.removeCallbacks(haPoll);
         stopNowRotation();
         handler.removeCallbacks(idle);
@@ -360,6 +397,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(reloadApps);
         unregisterReceiver(packages);
         super.onDestroy();
     }
@@ -372,7 +410,9 @@ public class MainActivity extends Activity {
         // Jump to a photo by its place in assets/wallpapers (0-based): --ei wall 8
         int wall = intent == null ? -1 : intent.getIntExtra("wall", -1);
         if (wall >= 0 && wall < wallpapers.length) {
-            wallIndex = wall - 1;
+            // nextWallpaper() advances by one, so step back from the requested photo. -1 means
+            // "resume the saved photo", which is why --ei wall 0 used to open photo 1.
+            wallIndex = Math.floorMod(wall - 1, wallpapers.length);
             nextWallpaper();
         }
         if (pv != null) {
@@ -476,7 +516,7 @@ public class MainActivity extends Activity {
         final int screenH = getResources().getDisplayMetrics().heightPixels;
         content.addView(page, new LinearLayout.LayoutParams(-1, screenH));
 
-        // One column: the clock and its lines, then the card. Both read left-aligned at 48dp.
+        // One column: the clock and its lines, then the card. Both read left-aligned at the safe margin.
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
         left.setClipChildren(false);
@@ -510,13 +550,15 @@ public class MainActivity extends Activity {
 
         appsLabel = text(Typo.SECTION, "sans-serif-semibold", 0xE6FFFFFF);
         appsLabel.setText("Apps");
-        content.addView(appsLabel, llp(-2, -2, dp(48), dp(24), 0, dp(10)));
+        // The safe margin, as the clock block and the dock keep: 48dp put the outer columns of the
+        // grid outside it, which is where a TV's overscan can cut them.
+        content.addView(appsLabel, llp(-2, -2, dp(HomeTheme.SAFE), dp(24), 0, dp(10)));
 
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setClipChildren(false);
         grid.setClipToPadding(false);
-        content.addView(grid, llp(-1, -2, dp(48), 0, dp(48), dp(160)));
+        content.addView(grid, llp(-1, -2, dp(HomeTheme.SAFE), 0, dp(HomeTheme.SAFE), dp(160)));
 
         // Above the scroll view, so the sheet slides over the dock and the row rather than with them.
         haScrim = new View(this);
@@ -1548,6 +1590,7 @@ public class MainActivity extends Activity {
             else { sheen.animate().cancel(); sheen.setAlpha(0f); }
             if (!has) return;
             lastFocusedId = v.getId();
+            focusPkg = app.pkg;
             glideTo(0);
         });
         holder.setOnClickListener(v -> {
@@ -1555,10 +1598,7 @@ public class MainActivity extends Activity {
             getSharedPreferences("launches", MODE_PRIVATE).edit()
                     .putLong(app.pkg, System.currentTimeMillis()).apply();
             zoomOpen(tile, app);
-            boolean opened = launch(new Intent(Intent.ACTION_MAIN)
-                    .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-                    .setComponent(app.component)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            boolean opened = openApp(app);
             if (!opened) { pressUndo(v, HomeTheme.DOCK_FOCUS_SCALE); clearVeil(true); }
         });
         holder.setOnLongClickListener(v -> { showAppMenu(v, app); return true; });
@@ -1951,6 +1991,7 @@ public class MainActivity extends Activity {
         rows.setOrientation(LinearLayout.VERTICAL);
         settingsRows.clear();
 
+        rows.addView(settingsHeader("TV and network"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
         rows.addView(settingsRow("Network", netLabel, v -> openWifiSettings()));
         if (hasPassthroughInputs()) {
             rows.addView(settingsRow("Inputs", "Switch HDMI source", v -> {
@@ -1958,6 +1999,7 @@ public class MainActivity extends Activity {
                 showInputs(v);
             }));
         }
+        rows.addView(settingsHeader("Home screen"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
         rows.addView(batteryRow());
         rows.addView(soundsRow());
         rows.addView(motionRow());
@@ -1967,6 +2009,7 @@ public class MainActivity extends Activity {
             hideSettings();
             startActivity(new Intent(this, DarkActivity.class));
         }));
+        rows.addView(settingsHeader("Amazon"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
         rows.addView(settingsRow("Check for updates", "Amazon's update page",
                 v -> openSystemUpdate()));
         rows.addView(settingsRow("Amazon settings", "Display, apps, device",
@@ -1981,6 +2024,15 @@ public class MainActivity extends Activity {
 
         page.addView(sheet, lp(560, -1, Gravity.CENTER, 0, dp(40), 0, dp(40)));
         return page;
+    }
+
+    /** A quiet group name in the Settings list. It takes no focus, so the D-pad steps over it. */
+    private View settingsHeader(String label) {
+        TextView t = text(Typo.CAPTION, "sans-serif-medium", HomeTheme.TEXT_60);
+        t.setText(label.toUpperCase(Locale.US));
+        t.setLetterSpacing(0.08f);
+        t.setFocusable(false);
+        return t;
     }
 
     private View settingsRow(String label, String sub, View.OnClickListener click) {
@@ -2628,20 +2680,18 @@ public class MainActivity extends Activity {
         for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
             ActivityInfo ai = ri.activityInfo;
             if (hidden.contains(ai.packageName) || userHidden().contains(ai.packageName) || byPkg.containsKey(ai.packageName)) continue;
-            App a = new App();
-            a.pkg = ai.packageName;
-            a.label = String.valueOf(ri.loadLabel(pm));
-            // TiviMate's own name says nothing about what it is for. On the couch it is where
-            // live TV lives; the package is a setting, so a reinstall keeps the plain name.
-            if (!liveTvPkg.isEmpty() && a.pkg.equals(liveTvPkg)) a.label = "Live TV";
-            a.component = new ComponentName(ai.packageName, ai.name);
-            Drawable banner = ai.loadBanner(pm);
-            if (banner == null) banner = ai.applicationInfo.loadBanner(pm);
-            a.icon = ri.loadIcon(pm);
-            a.isBanner = banner != null;
-            a.art = banner != null ? banner : a.icon;
-            a.color = sampleColor(a.pkg, a.art);
-            byPkg.put(a.pkg, a);
+            byPkg.put(ai.packageName, appFrom(ri, pm));
+        }
+        // The Appstore and a few other Fire TV apps declare only a phone LAUNCHER activity, so the
+        // leanback query above never sees them. Add each configured one through its own launcher.
+        for (String p : launcherOnlyApps) {
+            if (p.isEmpty() || hidden.contains(p) || userHidden().contains(p) || byPkg.containsKey(p)) continue;
+            List<ResolveInfo> found = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER).setPackage(p), 0);
+            // Installed is enough: a build that exposes the Appstore only through its store screen
+            // still gets a tile, and openApp() knows the ways in.
+            App a = found.isEmpty() ? appFromPackage(p, pm) : appFrom(found.get(0), pm);
+            if (a != null) byPkg.put(p, a);
         }
 
         List<App> dock = new ArrayList<>();
@@ -2700,11 +2750,105 @@ public class MainActivity extends Activity {
         appsLabel.setVisibility(rest.isEmpty() ? View.GONE : View.VISIBLE);
         wireFocus();
 
-        View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
-        // A rebuilt view is never the right place to land: the first focusable view gains focus
-        // during layout, which used to pin the cursor above the dock on every cold start.
-        if (last == null || last.getParent() == null) last = null;
+        // A rebuilt app view is never the right place to land; a chip, a card or the block still is
+        // after the viewer has moved there. Otherwise put the cursor back on the app it was on,
+        // found by package (ids do not survive a rebuild): the one just moved, or the one that had
+        // it. A cold start has no choice yet: the framework focuses the backdrop or the clock first,
+        // and keeping that is why Home used to open on the clock after the dock was built.
+        View last = getCurrentFocus();
+        if (!userNavigated) last = null;
+        if (last != null && last.getTag() instanceof App) last = null;
+        if (last == null && pendingFocusPkg != null) last = appTile(pendingFocusPkg);
+        if (last == null && focusPkg != null) last = appTile(focusPkg);
+        if (last == null) {
+            View saved = appTile(getSharedPreferences("launcher", MODE_PRIVATE).getString("focus_pkg", null));
+            if (saved != null && dockCards.contains(saved)) last = saved;
+        }
+        pendingFocusPkg = null;
         focusNow(last != null ? last : (dockCards.isEmpty() ? null : dockCards.get(0)));
+    }
+
+    /** One app tile's data from a resolved launcher activity. */
+    private App appFrom(ResolveInfo ri, PackageManager pm) {
+        ActivityInfo ai = ri.activityInfo;
+        long updated = updatedAt(pm, ai.packageName);
+        App cached = appCache.get(ai.packageName);
+        if (cached != null && cached.updated == updated && cached.component != null
+                && cached.component.getClassName().equals(ai.name)) return cached;
+        App a = new App();
+        a.pkg = ai.packageName;
+        a.label = String.valueOf(ri.loadLabel(pm));
+        // TiviMate's own name says nothing about what it is for. On the couch it is where
+        // live TV lives; the package is a setting, so a reinstall keeps the plain name.
+        if (!liveTvPkg.isEmpty() && a.pkg.equals(liveTvPkg)) a.label = "Live TV";
+        a.component = new ComponentName(ai.packageName, ai.name);
+        Drawable banner = ai.loadBanner(pm);
+        if (banner == null) banner = ai.applicationInfo.loadBanner(pm);
+        a.icon = ri.loadIcon(pm);
+        a.isBanner = banner != null;
+        a.art = banner != null ? banner : a.icon;
+        a.color = sampleColor(a.pkg, a.art);
+        a.updated = updated;
+        appCache.put(a.pkg, a);
+        return a;
+    }
+
+    /** When the package was last replaced: the cache key for its tile and its decoded art. */
+    private static long updatedAt(PackageManager pm, String pkg) {
+        try {
+            return pm.getPackageInfo(pkg, 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
+    /** A tile for a launcher-only package that exposes no LAUNCHER activity at all. */
+    private App appFromPackage(String pkg, PackageManager pm) {
+        try {
+            android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            long updated = updatedAt(pm, pkg);
+            App cached = appCache.get(pkg);
+            if (cached != null && cached.updated == updated && cached.component == null) return cached;
+            App a = new App();
+            a.pkg = pkg;
+            a.label = String.valueOf(pm.getApplicationLabel(ai));
+            a.icon = ai.loadIcon(pm);
+            Drawable banner = ai.loadBanner(pm);
+            a.isBanner = banner != null;
+            a.art = banner != null ? banner : a.icon;
+            a.color = sampleColor(pkg, a.art);
+            a.updated = updated;
+            appCache.put(pkg, a);
+            return a;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    private static final String APPSTORE = "com.amazon.venezia";
+    /** The store's real home. On Fire OS 8 its launcher entry opens Amazon's apps grid instead. */
+    private static final String APPSTORE_HOME = "com.amazon.venezia.ade.ADEHomeActivity";
+    /** Amazon's documented store link, for a build that renamed or hid that screen. */
+    private static final String APPSTORE_LINK = "amzn://apps/android";
+
+    /**
+     * Opens a tile's app. A normal app opens through the activity the leanback query found. The
+     * Appstore is not normal: it has no leanback entry, and on Fire OS 8 its phone launcher entry
+     * starts Amazon's home with its apps grid - a window this launcher covers at once, so the tile
+     * would look dead. The store's own home is tried first, then Amazon's store link, then its
+     * launch intent, then the entry the query found.
+     */
+    private boolean openApp(App app) {
+        if (APPSTORE.equals(app.pkg)) {
+            if (launch(new Intent().setComponent(new ComponentName(app.pkg, APPSTORE_HOME)))) return true;
+            if (launch(new Intent(Intent.ACTION_VIEW, Uri.parse(APPSTORE_LINK)).setPackage(app.pkg))) return true;
+            if (openPackage(app.pkg)) return true;
+        }
+        if (app.component == null) return openPackage(app.pkg);
+        return launch(new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                .setComponent(app.component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
     }
 
     /** A 16:9 card with the app's banner; the name shows under it while focused. Grid only now:
@@ -2745,10 +2889,7 @@ public class MainActivity extends Activity {
             pressDip(v, HomeTheme.DOCK_FOCUS_SCALE);
             getSharedPreferences("launches", MODE_PRIVATE).edit().putLong(app.pkg, System.currentTimeMillis()).apply();
             zoomOpen(v, app);
-            boolean opened = launch(new Intent(Intent.ACTION_MAIN)
-                    .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-                    .setComponent(app.component)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            boolean opened = openApp(app);
             if (!opened) { pressUndo(v, HomeTheme.DOCK_FOCUS_SCALE); clearVeil(true); }
         });
         card.setOnFocusChangeListener((v, has) -> {
@@ -2764,7 +2905,7 @@ public class MainActivity extends Activity {
             label.animate().alpha(has ? 1f : 0f).translationY(has ? dp(4) : 0).setDuration(HomeTheme.MS_FOCUS).start();
             if (!has) return;
             lastFocusedId = v.getId();
-            dimBackdrop(true);
+            focusPkg = app.pkg;
             scrollToRow(box);
         });
 
@@ -2884,14 +3025,39 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Cold start lands on the first app. The backdrop is the first focusable view in the tree, so a
-     * cold start can hand it the cursor - and then the first OK opens a live channel instead of the
-     * app under the viewer's eye. Only runs while they have pressed nothing themselves.
+     * Cold start lands on the app the viewer left off on, or the first dock tile. The backdrop is
+     * the first focusable view in the tree, so a cold start can hand it the cursor - and then the
+     * first OK opens a live channel instead of the app under the viewer's eye. Only runs while
+     * they have pressed nothing themselves.
      */
+    /** The app the cursor belongs on after Home or a cold start: the one it was on, a saved dock
+     *  app, or the first dock tile. A grid app is not restored: Home opens on the clock and the
+     *  dock, not on a scrolled app list. */
+    private View homeFocusTarget() {
+        View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
+        if (last == null || last.getParent() == null) last = appTile(focusPkg);
+        if (last == null) {
+            View saved = appTile(getSharedPreferences("launcher", MODE_PRIVATE).getString("focus_pkg", null));
+            if (saved != null && dockCards.contains(saved)) last = saved;
+        }
+        if (last == null && !dockCards.isEmpty()) last = dockCards.get(0);
+        return last;
+    }
+
     private void settleFirstFocus() {
         if (userNavigated || dockCards.isEmpty()) return;
-        if (dockCards.contains(getCurrentFocus())) return;
+        View now = getCurrentFocus();
+        if (now != null && now.getTag() instanceof App) return;   // the restored app tile
+        if (dockCards.contains(now)) return;
         dockCards.get(0).requestFocus();
+    }
+
+    /** The tile of a package, dock first, or null when it is hidden or gone. */
+    private View appTile(String pkg) {
+        if (pkg == null) return null;
+        for (View c : dockCards) if (((App) c.getTag()).pkg.equals(pkg)) return c;
+        for (View c : gridCards) if (((App) c.getTag()).pkg.equals(pkg)) return c;
+        return null;
     }
 
     private void scrollToRow(View tileBox) {
@@ -3294,6 +3460,8 @@ public class MainActivity extends Activity {
 
     /** The apps grid sits over the busiest part of the photo; browsing it deserves a floor. */
     private void dimBackdrop(boolean dim) {
+        if (dim == shaded) return;
+        shaded = dim;
         gridShade.animate().alpha(dim ? 1f : 0f).setDuration(HomeTheme.MS_REVEAL).start();
     }
 
