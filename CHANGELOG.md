@@ -25,6 +25,12 @@ All notable changes to the Fire TV Debloat Launcher. Versions match `versionName
   left wallpaper wash is deeper behind bright skies.
 - The energy card puts the day's total on its lower line, not beside the 26sp live figure, where a
   large total touched it.
+- **A visual pass over Home and Settings.** A pause no longer leaves Home faded behind the Home
+  Assistant sheet. Settings is a lit glass pane with a soft focus row and a list that fades at its
+  edges. Apps without banner art get a neutral plate and their own icon, a banner with no artwork
+  is no longer shown as a blank colour card, grid names stay visible, the night solar line stays
+  visible, and the saver's painting credit sits on a dark capsule. The network chip now opens
+  Settings on the Network row; Amazon's network page is one press from there.
 
 ## 1.7.5 — 2026-12-10
 

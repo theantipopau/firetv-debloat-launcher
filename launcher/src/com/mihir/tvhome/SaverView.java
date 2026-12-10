@@ -11,6 +11,7 @@ import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -141,9 +142,16 @@ public class SaverView extends FrameLayout {
 
         // A gallery label, not a HUD: the title and painter fade in when the canvas changes and
         // leave before they can sit on the panel all evening.
-        credit = label(14f, Typo.regular(c), HomeTheme.TEXT_70);
+        credit = label(15f, Typo.regular(c), HomeTheme.TEXT_90);
         credit.setGravity(Gravity.END);
         credit.setShadowLayer(dp(6), 0, dp(1), 0xCC000000);
+        // A gallery label over a bright canvas: a soft dark capsule keeps it legible on a
+        // wheatfield as well as on a night scene. It fades with the label, so it never sits there.
+        GradientDrawable creditBg = new GradientDrawable();
+        creditBg.setCornerRadius(dp(20));
+        creditBg.setColor(0x66000000);
+        credit.setBackground(creditBg);
+        credit.setPadding(dp(12), dp(4), dp(12), dp(4));
         credit.setAlpha(0f);
         credit.setVisibility(GONE);
         creditFade = () -> credit.animate().alpha(0f).setDuration(1200).withLayer().start();

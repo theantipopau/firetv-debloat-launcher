@@ -418,6 +418,10 @@ public class MainActivity extends Activity {
                 haScrim.setVisibility(View.GONE);
             }
         }
+        // Every pause restores the chrome, not only one that closes the sheet: a pause during
+        // closeHa()'s fade, or after Home already closed it, could otherwise leave the clock,
+        // the actions, the cards and the dock faded for the next visit.
+        restoreHomeChrome();
         unregisterReceiver(tick);
         if (scrollGlide != null) scrollGlide.cancel();
         if (inputsPopup != null) inputsPopup.dismiss();
@@ -938,8 +942,10 @@ public class MainActivity extends Activity {
             aerialChip = chip(R.drawable.ic_aerial, () -> "Free-to-air TV", v -> switchToAerial(aerial));
             row.addView(aerialChip, llp(-2, dp(HomeTheme.ACTION_SIZE), 0, 0, dp(HomeTheme.ACTION_GAP), 0));
         }
+        // The chip opens the launcher's own Settings sheet, already on Network, instead of
+        // throwing the viewer into Amazon's full-screen settings from the home screen.
         netChip = chip(isEthernet() ? R.drawable.ic_ethernet : R.drawable.ic_wifi,
-                () -> netLabel, v -> openWifiSettings());
+                () -> netLabel, v -> showSettings());
         row.addView(netChip, llp(-2, dp(HomeTheme.ACTION_SIZE), 0, 0, dp(HomeTheme.ACTION_GAP), 0));
         actionApps = chip(R.drawable.ic_apps, () -> "All apps", v -> showAllApps());
         row.addView(actionApps, llp(-2, dp(HomeTheme.ACTION_SIZE), 0, 0, dp(HomeTheme.ACTION_GAP), 0));
@@ -1717,7 +1723,10 @@ public class MainActivity extends Activity {
     private void showAllApps() {
         if (gridCards.isEmpty()) return;
         gridCards.get(0).requestFocus();
-        scrollToRow(gridCards.get(0));
+        // Land on the section, not on a card halfway down the page: the "Apps" heading stays
+        // above the first row, so the grid reads as a page of apps, not a strip of cards that
+        // starts nowhere. The focus listener has already asked for its own row; this wins.
+        glideTo(Math.max(0, appsLabel.getTop() - dp(56)));
     }
 
     /** Opens a Plex item's own URI when the app accepts it, otherwise the app itself. */
@@ -2019,10 +2028,13 @@ public class MainActivity extends Activity {
 
     private final List<View> settingsRows = new ArrayList<>();
     private TextView batterySignValue;
+    /** The Network row's second line, kept live so the sheet does not show a stale name. */
+    private TextView settingsNetSub;
 
     private FrameLayout buildSettingsPage() {
         FrameLayout page = new FrameLayout(this);
-        page.setBackgroundColor(0xB3000000);
+        // The photo still shows a little behind the sheet, so the glass has something to sit on.
+        page.setBackgroundColor(0x9E000000);
         page.setVisibility(View.GONE);
         page.setClickable(true);
         page.setOnClickListener(v -> hideSettings());
@@ -2032,7 +2044,9 @@ public class MainActivity extends Activity {
         sheet.setPadding(dp(28), dp(24), dp(28), dp(20));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(24));
-        bg.setColor(0xF20E0E10);
+        // The same lit pane as the dock and the Home Assistant sheet: a highlight on the top
+        // edge, a tinted body and a shaded foot, not one flat dark rectangle.
+        HomeTheme.fillGlass(bg, 0xF00E0E10);
         bg.setStroke(dp(1), 0x1FFFFFFF);
         sheet.setBackground(bg);
         sheet.setClickable(true);   // a click on the sheet is not a click outside it
@@ -2050,7 +2064,9 @@ public class MainActivity extends Activity {
         settingsRows.clear();
 
         rows.addView(settingsHeader("TV and network"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
-        rows.addView(settingsRow("Network", netLabel, v -> openWifiSettings()));
+        View netRow = settingsRow("Network", netLabel, v -> openWifiSettings());
+        settingsNetSub = (TextView) ((LinearLayout) netRow).getChildAt(1);
+        rows.addView(netRow);
         if (hasPassthroughInputs()) {
             rows.addView(settingsRow("Inputs", "Switch HDMI source", v -> {
                 hideSettings();
@@ -2077,10 +2093,31 @@ public class MainActivity extends Activity {
         android.widget.ScrollView rowsScroll = new android.widget.ScrollView(this);
         rowsScroll.setVerticalScrollBarEnabled(false);
         rowsScroll.setFocusable(false);
+        // Air above the first row and below the last: a focused row at either end used to sit
+        // flush against the scroll window and read as cut off.
+        rowsScroll.setClipToPadding(false);
+        rowsScroll.setPadding(0, dp(4), 0, dp(10));
         rowsScroll.addView(rows, new FrameLayout.LayoutParams(-1, -2));
-        sheet.addView(rowsScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        // The list scrolls under the fixed title, so its first and last rows meet a hard edge.
+        // Short fades at both ends dissolve the cut and tell the eye the list continues.
+        FrameLayout listWrap = new FrameLayout(this);
+        listWrap.addView(rowsScroll, new FrameLayout.LayoutParams(-1, -1));
+        // The top fade lives only while the list is scrolled: at rest a band under the hint
+        // read as a grey scrollbar, but with rows cut at the top edge it is a shadow.
+        View topFade = new View(this);
+        topFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x66000000, 0x00000000}));
+        topFade.setAlpha(0f);
+        listWrap.addView(topFade, new FrameLayout.LayoutParams(-1, dp(12), Gravity.TOP));
+        rowsScroll.setOnScrollChangeListener((v, sx, sy, ox, oy) ->
+                topFade.animate().alpha(sy > 0 ? 1f : 0f).setDuration(120).start());
+        View bottomFade = new View(this);
+        bottomFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x00000000, 0x8C000000}));
+        listWrap.addView(bottomFade, new FrameLayout.LayoutParams(-1, dp(18), Gravity.BOTTOM));
+        sheet.addView(listWrap, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        page.addView(sheet, lp(560, -1, Gravity.CENTER, 0, dp(40), 0, dp(40)));
+        page.addView(sheet, lp(600, -1, Gravity.CENTER, 0, dp(28), 0, dp(28)));
         return page;
     }
 
@@ -2113,7 +2150,13 @@ public class MainActivity extends Activity {
         s.setSingleLine(true);
         s.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(s, llp(-1, -2, 0, dp(2), 0, 0));
-        row.setOnFocusChangeListener((v, has) -> bg.setColor(has ? 0x1FFFFFFF : Color.TRANSPARENT));
+        row.setOnFocusChangeListener((v, has) -> {
+            // A lifted pane, not a flat white bar: a quiet fill and a hairline that says where
+            // the row ends, so the list has the same glass language as the rest of the screen.
+            bg.setColor(has ? 0x1AFFFFFF : Color.TRANSPARENT);
+            bg.setStroke(has ? Math.max(1, Math.round(getResources().getDisplayMetrics().density)) : 0,
+                    has ? 0x3DFFFFFF : 0x00000000);
+        });
         row.setOnClickListener(click);
         settingsRows.add(row);
         return row;
@@ -2453,6 +2496,14 @@ public class MainActivity extends Activity {
         View first = firstActionView();
         if (first != null) first.requestFocus();
         else haPanel.requestFocus();
+    }
+
+    /** Puts back everything openHa() fades, with no animation: used when a pause closes the sheet. */
+    private void restoreHomeChrome() {
+        if (statusBlock != null) { statusBlock.animate().cancel(); statusBlock.setAlpha(1f); }
+        if (topActions != null) { topActions.animate().cancel(); topActions.setAlpha(1f); }
+        for (Deck d : decks()) if (d != null) { d.root.animate().cancel(); d.root.setAlpha(1f); }
+        if (dockPillRow != null) { dockPillRow.animate().cancel(); dockPillRow.setAlpha(1f); }
     }
 
     private void closeHa() {
@@ -3281,8 +3332,11 @@ public class MainActivity extends Activity {
         Drawable banner = ai.loadBanner(pm);
         if (banner == null) banner = ai.applicationInfo.loadBanner(pm);
         a.icon = ri.loadIcon(pm);
-        a.isBanner = banner != null;
-        a.art = banner != null ? banner : a.icon;
+        // A banner that is one flat colour is not artwork: Fire TV Troubleshooting ships a
+        // solid orange rectangle, which read as a blank orange tile. Treat it as no banner, so
+        // the app's own icon and the neutral plate show instead.
+        a.isBanner = banner != null && !flatBanner(banner);
+        a.art = a.isBanner ? banner : a.icon;
         a.color = sampleColor(a.pkg, a.art);
         a.updated = updated;
         appCache.put(a.pkg, a);
@@ -3310,8 +3364,8 @@ public class MainActivity extends Activity {
             a.label = String.valueOf(pm.getApplicationLabel(ai));
             a.icon = ai.loadIcon(pm);
             Drawable banner = ai.loadBanner(pm);
-            a.isBanner = banner != null;
-            a.art = banner != null ? banner : a.icon;
+            a.isBanner = banner != null && !flatBanner(banner);
+            a.art = a.isBanner ? banner : a.icon;
             a.color = sampleColor(pkg, a.art);
             a.updated = updated;
             appCache.put(pkg, a);
@@ -3376,7 +3430,9 @@ public class MainActivity extends Activity {
         label.setText(app.label);
         label.setSingleLine(true);
         label.setGravity(Gravity.CENTER);
-        label.setAlpha(0f);
+        // The name stays under every tile, quiet at rest and bright under the cursor. The grid
+        // used to be icon-only, so telling two similar apps apart took a press per tile.
+        label.setAlpha(0.7f);
         box.addView(label, llp(-1, -2, 0, dp(10), 0, 0));
 
         card.setLongClickable(true);
@@ -3398,7 +3454,7 @@ public class MainActivity extends Activity {
                 sheen.animate().cancel();
                 sheen.setAlpha(0f);
             }
-            label.animate().alpha(has ? 1f : 0f).translationY(has ? dp(4) : 0).setDuration(HomeTheme.MS_FOCUS).start();
+            label.animate().alpha(has ? 1f : 0.7f).setDuration(HomeTheme.MS_FOCUS).start();
             if (!has) return;
             lastFocusedId = v.getId();
             focusPkg = app.pkg;
@@ -3926,6 +3982,7 @@ public class MainActivity extends Activity {
 
     private void setNet(String label) {
         netLabel = label;
+        if (settingsNetSub != null) settingsNetSub.setText(label);
         if (netChip == null) return;
         int icon = isEthernet() ? R.drawable.ic_ethernet : R.drawable.ic_wifi;
         netChip.setTag(icon);
@@ -4320,6 +4377,44 @@ public class MainActivity extends Activity {
      */
     private boolean motion() {
         return motionFull && ValueAnimator.areAnimatorsEnabled();
+    }
+
+    /**
+     * True when a banner has no artwork in it: one flat colour, a smooth gradient, or mostly
+     * transparent. A whole-picture range is not enough to tell - Fire TV Troubleshooting's
+     * banner is an orange gradient, which has range but nothing to look at. Local contrast is
+     * the test: a logo or a wordmark has many sharp neighbour steps, a gradient has none.
+     */
+    private static boolean flatBanner(Drawable d) {
+        try {
+            final int w = 32, h = 18;
+            Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bm);
+            d.setBounds(0, 0, w, h);
+            d.draw(c);
+            int opaque = 0;
+            int[] luma = new int[w * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int p = bm.getPixel(x, y);
+                luma[y * w + x] = Color.alpha(p) < 200 ? -1
+                        : (299 * Color.red(p) + 587 * Color.green(p) + 114 * Color.blue(p)) / 1000;
+                if (luma[y * w + x] >= 0) opaque++;
+            }
+            bm.recycle();
+            if (opaque < w * h * 0.6f) return true;
+            int edges = 0;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int a = luma[y * w + x];
+                if (a < 0) continue;
+                if (x + 1 < w && luma[y * w + x + 1] >= 0
+                        && Math.abs(a - luma[y * w + x + 1]) > 24) edges++;
+                if (y + 1 < h && luma[(y + 1) * w + x] >= 0
+                        && Math.abs(a - luma[(y + 1) * w + x]) > 24) edges++;
+            }
+            return edges < 10;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** Average the banner's vivid pixels, then push saturation so the glow reads as a colour. */
