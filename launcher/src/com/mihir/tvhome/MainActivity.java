@@ -1267,10 +1267,12 @@ public class MainActivity extends Activity {
 
         card.setOnClickListener(v -> deck.open());
         card.setOnFocusChangeListener((v, has) -> {
-            // Highlighted in place: the rim and a lighter glass, no size change, so the 14dp gutter
+            // Highlighted in place: the rim and a deeper glass, no size change, so the 14dp gutter
             // between the cards (and down to the dock) is the same gap, focused or not.
             halo.setStroke(dp(2), has ? 0xB3FFFFFF : 0x00FFFFFF);
-            glass.setColor(has ? 0x7A101014 : glassColor);
+            // Keep the pane in both states: setColor would flatten the gradient the card arrived
+            // with, so a card that has been focused once lost its lit edge for the rest of the evening.
+            HomeTheme.fillGlass(glass, has ? 0x7A101014 : glassColor);
             // Focus is the pause: OK must open exactly what is on screen.
             handler.removeCallbacks(deck.tick);
             if (!has) deck.start();   // back on its own slot, not on whichever moment focus left
