@@ -344,7 +344,7 @@ def main():
                     help="Home Assistant tvhome.json URL baked into the staged copy")
     ap.add_argument("--control-url", metavar="URL",
                     help="where the Fire TV / Live TV tiles post their key (an HA webhook)")
-    ap.add_argument("--family", metavar="NAME", help='the household in "Good evening, NAME"')
+    ap.add_argument("--family", metavar="NAME", help='the household in "Good evening NAME"')
     ap.add_argument("--profile", metavar="NAME",
                     default=os.environ.get("TIZEN_PROFILE", ""),
                     help="Tizen certificate profile name (or TIZEN_PROFILE)")

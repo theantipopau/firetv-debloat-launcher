@@ -14,6 +14,8 @@ All notable changes to the Fire TV Debloat Launcher. Versions match `versionName
   Settings on the Network row; Amazon's network page is one press from there.
 - **The dock and the Now cards share one pane of glass** - a lit top edge, a tinted body and a
   darker foot. A card keeps that shape while it is focused.
+- **The greeting has no comma.** It reads "Good morning Hurleys", on the Fire TV and the Samsung
+  dashboard alike.
 
 ## 1.7.6 — 2026-12-10
 

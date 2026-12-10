@@ -135,7 +135,7 @@
     }
     var hr = d.getHours();
     var hello = hr >= 5 && hr < 12 ? "Good morning" : hr >= 12 && hr < 18 ? "Good afternoon" : "Good evening";
-    $("greet").textContent = cfg.family ? hello + ", " + cfg.family : hello;
+    $("greet").textContent = cfg.family ? hello + " " + cfg.family : hello;
     driftWall(d);
 
     var text = (hour12 ? h : pad(h)) + ":" + pad(d.getMinutes());

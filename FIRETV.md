@@ -63,7 +63,7 @@ Edit [`launcher/res/values/config.xml`](launcher/res/values/config.xml) (or, to 
 
 | Setting | What it does |
 |---|---|
-| `family_name` | "Good evening, **Smith Family**". Empty = just "Good evening". |
+| `family_name` | "Good evening **Smith Family**". Empty = just "Good evening". |
 | `device_name` | Shown after the date, e.g. "Living room". Empty = hidden. |
 | `dock_apps` | Main row order (package names). Find them with `adb shell pm list packages -3`. |
 | `hidden_apps` | Never shown. |

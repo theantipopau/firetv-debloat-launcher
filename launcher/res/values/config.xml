@@ -64,7 +64,7 @@
     <!-- Home Assistant webhook that wakes the PS5; adds a PS5 chip to the action strip. -->
     <string name="ps5_url" translatable="false"></string>
 
-    <!-- Greeting shows "Good evening, <family_name>"; the date line ends with <device_name>. Both optional. -->
+    <!-- Greeting shows "Good evening <family_name>"; the date line ends with <device_name>. Both optional. -->
     <string name="family_name" translatable="false"></string>
     <string name="device_name" translatable="false"></string>
     <string name="home_service_desc">Opens the Home launcher when Home is pressed.</string>
