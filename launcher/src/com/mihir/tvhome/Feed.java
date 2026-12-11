@@ -26,10 +26,22 @@ final class Feed {
         String app = "", title = "", sub = "", channel = "";
         String image = "", logo = "", badge = "", uri = "", pkg = "";
         long until;            // epoch seconds, live only
+        long start;            // epoch seconds, live only; 0 on an older feed
         double progress;       // 0..1
         boolean artfit;        // the image is a logo, show it contained
 
         boolean live() { return "live".equals(kind); }
+
+        /** True when the image is a still that fills the card, not a channel mark. */
+        boolean isStill() { return !artfit; }
+
+        /** The live programme's elapsed share, 0..1; 0 when the feed has no start and end. */
+        double liveProgress(long nowSec) {
+            if (!live() || start <= 0 || until <= start) return 0;
+            double p = (nowSec - start) / (double) (until - start);
+            return Math.max(0, Math.min(1, p));
+        }
+
         String key() { return title.toLowerCase(Locale.US) + "|" + sub; }
     }
 
@@ -101,6 +113,7 @@ final class Feed {
         it.uri = str(m, "uri");
         it.pkg = str(m, "pkg");
         it.until = (long) num(m, "until");
+        it.start = (long) num(m, "start");
         it.progress = num(m, "progress");
         it.artfit = num(m, "artfit") > 0;
         return it;

@@ -85,6 +85,11 @@ final class Times {
         return "Good evening";
     }
 
+    /** "Good morning Hurleys": the greeting and the household on one line, with no comma. */
+    static String hello(String greeting, String family) {
+        return family == null || family.isEmpty() ? greeting : greeting + " " + family;
+    }
+
     /** The whole clock: "9:32 AM" or "09:32", built from the same two pieces the big clocks use. */
     static String clockTime(long epochSec, boolean is24, ZoneId zone) {
         String digits = clockDigits(epochSec, is24, zone);

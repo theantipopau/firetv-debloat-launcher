@@ -35,8 +35,9 @@ Not affiliated with Amazon. Everything here is reversible; nothing is uninstalle
   ```
   No card at all means the overlay permission is missing (`adb shell appops set com.mihir.tvhome
   SYSTEM_ALERT_WINDOW allow`); the launcher's log (`adb logcat -s TvHome`) says which step dropped it.
-- With **Home Assistant** (optional): info panel (weather, solar, battery, house power, bins, next event),
-  "keep watching" cards from Plex, alerts, sleep timer. See [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md).
+- With **Home Assistant** (optional): info and action panel (weather, solar curve, battery, house power, bins,
+  next event; pressable chips for lights, scenes, air con and the PS5), "keep watching" cards from Plex,
+  alerts, sleep timer. See [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md).
 
 ## Install (about 10 minutes)
 1. On the Fire TV: Settings > My Fire TV > About, press OK on the device name 7 times. Then Developer Options:
@@ -62,10 +63,11 @@ Edit [`launcher/res/values/config.xml`](launcher/res/values/config.xml) (or, to 
 
 | Setting | What it does |
 |---|---|
-| `family_name` | "Good evening, **Smith Family**". Empty = just "Good evening". |
+| `family_name` | "Good evening **Smith Family**". Empty = just "Good evening". |
 | `device_name` | Shown after the date, e.g. "Living room". Empty = hidden. |
 | `dock_apps` | Main row order (package names). Find them with `adb shell pm list packages -3`. |
 | `hidden_apps` | Never shown. |
+| `launcher_only_apps` | Apps that declare only a phone `LAUNCHER` entry, so a TV app list cannot see them. `com.amazon.venezia` (the Appstore) is there by default; add Audible, Tubi and the like the same way. |
 | `ha_json_url`, `keep_json_url` | Home Assistant files. Empty = no panel / no keep-watching row. |
 | `columns` | Tiles per row in the apps list. |
 

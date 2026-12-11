@@ -55,9 +55,9 @@ final class HomeTheme {
 
     // ---- top-right actions
     static final int ACTION_TOP = 46;
-    /** Between the round top-right buttons: tvOS spaces its controls by their own radius or so. */
-    static final int ACTION_GAP = 14;
-    static final int ACTION_SIZE = 44;
+    /** A tight cluster: the chips sit inside one glass bar, so they need less air than circles did. */
+    static final int ACTION_GAP = 4;
+    static final int ACTION_SIZE = 40;
 
     // ---- Now Showing card
     /**
@@ -82,6 +82,11 @@ final class HomeTheme {
      * contained in this much of the card's right end instead; the text stops short of it.
      */
     static final int NOW_MARK_W = 140;
+    /** The live progress capsule: 2dp tall, 6dp above the card's foot, with an 8dp band kept
+     *  clear under the words so the bar can never cross the meta line. */
+    static final int NOW_BAR_H = 2;
+    static final int NOW_BAR_BOTTOM = 6;
+    static final int NOW_BAR_BAND = 8;
 
     // ---- dock: one glass pill of banner tiles, name under each
     /** 8dp above the 48dp safe margin: the pill sits lower now that the greeting needs the room. */
@@ -190,7 +195,7 @@ final class HomeTheme {
     static final float STALE = 0.55f;
 
     // ---- glass
-    /** The dock pill and the Now Showing card: black 35% plus a 1dp white 12% hairline. */
+    /** The dock pill and the Now Showing card: a 35% black body under a lit top edge and a darker foot. */
     static final int GLASS = 0x59000000;
     static final int GLASS_EDGE = 0x1FFFFFFF;
 
@@ -210,7 +215,7 @@ final class HomeTheme {
 
     // ---- backdrop: two gradients, nothing else
     static GradientDrawable leftWash() {
-        return horizontal(new int[]{0x8C000000, 0x26000000, 0x00000000});
+        return horizontal(new int[]{0x99000000, 0x33000000, 0x00000000});
     }
 
     /** Deep enough that the dock and the card text hold up over snow, sky and surf. */
@@ -248,8 +253,13 @@ final class HomeTheme {
     static void fillGlass(GradientDrawable g, int tint) {
         int a = android.graphics.Color.alpha(tint);
         int top = withAlpha(lighten(tint, 0.20f), Math.min(1f, (a + 22) / 255f));
+        // A shaded foot alone does nothing to a black tint, and black is the default glass. The
+        // extra alpha makes the foot darker than the body on any wallpaper; on a coloured tint
+        // the shade adds to it. An opaque pane is already at the alpha limit; the shade still
+        // darkens its foot.
+        int foot = Math.min(255, a + 20);
         g.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-        g.setColors(new int[]{top, tint, withAlpha(shade(tint, 0.70f), a / 255f)});
+        g.setColors(new int[]{top, tint, withAlpha(shade(tint, 0.70f), foot / 255f)});
     }
 
     /** Toward white, keeping the alpha. */

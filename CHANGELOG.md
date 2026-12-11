@@ -3,6 +3,120 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.8 — 2026-12-11
+
+### Added
+- **Twelve more canvases, at TV size.** The screensaver's gallery grows to 24 public-domain works:
+  Monet, Seurat, Pissarro, Sisley, Homer, Constable, Inness, Hiroshige and Church. Each file is a
+  2560x1440 centre crop, re-encoded once, so the set adds 6.4 MB to the APK. Every new canvas is
+  credited as it comes up, on the Fire TV and the Samsung alike. `tools/fetch_art.py` downloads the
+  set again from Wikimedia Commons.
+- **The Home Assistant deploy steps are in the repo.** `homeassistant/deploy/` has the updated
+  `tvhome_keep.py`, the `epg_urls` line for the Brisbane FTA guide, a Samba copy script and the
+  exact steps.
+
+### Changed
+- **The Now cards say what they are, and a live card shows its progress.** A red LIVE chip and an
+  amber NEW ON PLEX chip replace the 8dp dot and the long eyebrow. A live card draws a 2dp bar
+  along its bottom edge from the guide's start and end, so the time left is visible without reading
+  the clock. `tvhome_keep.py` now sends each live programme's start time. When the guide has no
+  still, the channel's mark sits faint on the glass as a watermark instead of a bright plate.
+- **A long card title shrinks before it is cut.** It steps from 20sp down to 16sp, then takes an
+  ellipsis, instead of cutting at the first size.
+- **Two guides, one fixture.** Live cards merge a fixture that several channels describe
+  differently: "Australia v BLACKCAPS" and "AUS v NZL First Test Day 2" become one card, and its
+  meta names the other channel (`Sky Sport 9 · also Fox Cricket · until ...`). The merge uses team
+  names and common short forms; a 15-minute window on the start and end keeps separate fixtures
+  apart.
+- **Both guides are in the docs.** The IPTV guide and the Brisbane FTA guide must both be in
+  `epg_urls`; the M3U playlist only opens the stream and does not feed these cards.
+
+### Fixed
+- **The alert card clears Home's top-right controls.** It sits below them now, so their four glass
+  buttons no longer show through its pane.
+- **The top-right Settings pill no longer clips.** The cluster measures again when the chip's
+  label appears, so the white capsule stays inside the glass at its right edge.
+- **The Settings rows have no outlines and the list has no dark foot.** The focused row is a
+  quiet fill, the bottom fade is gone, and the list scrolls the focused row clear of the sheet's
+  foot; a thin rule marks the list edge.
+- **The last Settings row is whole.** The D-pad chain reaches it, and a focused row now scrolls
+  clear of the list edge, so its caption and highlight are not cut. The list opens at the top
+  again after a visit that ended at the bottom.
+- **A live still fills the card even when it has transparency.** Only a guide's `artfit` channel
+  mark stays contained at the right; treating every alpha image as a logo shrank some stills to a
+  corner.
+- **The dock and the apps grid wrap.** LEFT from the dock's first tile lands on All apps at the
+  far right, and RIGHT returns. In the apps grid, LEFT from a row's first tile lands on its last,
+  and RIGHT returns.
+
+## 1.7.7 — 2026-12-11
+
+### Changed
+- **A visual pass over Home and Settings.** A pause no longer leaves Home faded behind the Home
+  Assistant sheet. Settings is a lit glass pane with a soft focus row and a list that fades at its
+  edges. Apps without banner art get a neutral plate and their own icon, a banner with no artwork
+  is no longer shown as a blank colour card, grid names stay visible, the night solar line stays
+  visible, and the saver's painting credit sits on a dark capsule. The network chip now opens
+  Settings on the Network row; Amazon's network page is one press from there.
+- **The dock and the Now cards share one pane of glass** - a lit top edge, a tinted body and a
+  darker foot. A card keeps that shape while it is focused.
+- **The greeting has no comma.** It reads "Good morning Hurleys", on the Fire TV and the Samsung
+  dashboard alike.
+
+## 1.7.6 — 2026-12-10
+
+### Added
+- **The Home Assistant panel can act, not only report.** A snapshot may carry up to four
+  `actions` (id, label, icon, active), and the sheet shows them as a 2x2 grid. OK POSTs
+  `{"id":"..."}` to the one `ha_action_url` webhook, then refreshes the sheet. A profile's
+  `ps5_url` adds a PS5 chip by itself. Focus stays inside the grid, so the D-pad cannot wander
+  behind the sheet.
+- **One amber alert pill** beside the greeting for `alert` (washing, door, anything) and for bins
+  due tonight. It replaces the duplicate bins line while it is up.
+- **An energy card with a day's shape.** Solar, battery and house share one wide card; the solar
+  curve is drawn from the snapshot's optional `spark` array or from the TV's own last six hours of
+  readings. Inside, air con and bins are three larger tiles below it.
+
+### Changed
+- The sheet polls every 3 seconds while it is open (15 seconds at rest), and a changed
+  temperature or energy figure pulses in place. One fetch is in flight at a time, and the Plex
+  keep-watching feed keeps its own five-minute clock instead of riding the faster panel poll.
+- The four top-right controls are one quiet glass cluster instead of four loose circles, and the
+  left wallpaper wash is deeper behind bright skies.
+- The energy card puts the day's total on its lower line, not beside the 26sp live figure, where a
+  large total touched it.
+
+## 1.7.5 — 2026-12-10
+
+### Added
+- **Home remembers your dock app.** The app under the cursor is saved when Home is left, so a
+  cold start comes back to it instead of the first dock tile; a grid app does not move the opening
+  screen. Settings is grouped under "TV and network", "Home screen" and "Amazon" so ten rows are
+  easier to scan.
+- **The Amazon Appstore now has a tile.** Fire OS gives the Appstore only a phone `LAUNCHER`
+  entry, so the leanback app list never showed it. `launcher_only_apps` in `config.xml` names the
+  packages to add this way (the Appstore by default), and its tile opens the store's own screen
+  (`com.amazon.venezia.ade.ADEHomeActivity`) instead of Amazon's home apps grid, which this
+  launcher covers at once. The tile appears whenever the package is installed, even on a build
+  that exposes no launcher activity; `amzn://apps/android` is the second way in.
+
+### Changed
+- A non-banner app tile in the apps grid draws only its icon or name on focus: the 10sp name inside
+  the plate was unreadable from the couch and repeated the caption under the focused card.
+- **App tiles are cached per package**, so hiding, reordering or installing an app reuses the
+  decoded banners instead of loading every tile again, and a burst of package events makes one
+  rebuild instead of one per event. Both installers AOT-compile the launcher before the reboot.
+
+### Fixed
+- The cursor stays on the app you move on the main row, instead of jumping to the first tile.
+- `--ei wall 0` opened the second wallpaper: the jump advances by one photo, so the requested
+  index was off by one. Passing 0 selects the first photo now.
+- The apps grid and its heading sit on the 60dp safe margin instead of 48dp, so a TV's overscan
+  cannot cut their outer columns.
+
+Ideas from other open-source TV launchers, no code copied: cached app tiles (GlowHome), remembered
+focus (CleanYourTV), grouped Settings (LTvLauncher), batched app-list reloads (megalauncher).
+
 ## 1.7.4 — 2026-11-22
 
 ### Added

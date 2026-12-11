@@ -71,6 +71,12 @@ public final class TimesTest {
         expect("greeting 18:00", "Good evening",
                 Times.greeting(OffsetDateTime.parse("2026-10-29T18:00:00+10:00").toEpochSecond(), brisbane));
 
+        // The household name joins with a space, not a comma; an empty or absent name leaves the
+        // greeting alone. This is the line the screen and the Home-key cover both draw.
+        expect("greeting with family", "Good morning Hurleys", Times.hello("Good morning", "Hurleys"));
+        expect("greeting empty family", "Good morning", Times.hello("Good morning", ""));
+        expect("greeting null family", "Good evening", Times.hello("Good evening", null));
+
         expect("calendar codes", "Next: 6:30pm Training 2026 TERM 4",
                 Times.cleanCalendar("Next: 6:30pm Training [BCE10100] 2026 TERM 4"));
 

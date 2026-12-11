@@ -12,6 +12,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -80,6 +81,8 @@ public class MainActivity extends Activity {
     private String[] dockApps;
     private final Set<String> hidden = new HashSet<>();
     private String liveTvPkg, inputPickerPkg;
+    /** Packages that declare only LAUNCHER - the Appstore and the like; see config.xml. */
+    private String[] launcherOnlyApps;
     private int cols;
 
     static final class App {
@@ -89,9 +92,13 @@ public class MainActivity extends Activity {
         Drawable art, icon;
         boolean isBanner;
         int color;
+        /** PackageManager's lastUpdateTime: the cache drops the art when the app itself changes. */
+        long updated;
     }
 
     private final Map<String, Integer> colorCache = new HashMap<>();
+    /** Tiles by package, so a rebuild reuses the decoded banners instead of loading them again. */
+    private final Map<String, App> appCache = new HashMap<>();
     private final List<View> dockCards = new ArrayList<>();
     private final List<View> gridCards = new ArrayList<>();
 
@@ -162,6 +169,10 @@ public class MainActivity extends Activity {
     /** True while this window is in front: the Home key then needs no cover to hide Amazon's home. */
     static volatile boolean visible;
     private int lastFocusedId = View.NO_ID;
+    /** Package of the app under the cursor, if one is: a rebuild puts the cursor back on it. */
+    private String focusPkg;
+    /** True while the apps grid's floor is on; the shade follows the cursor, not the scroll. */
+    private boolean shaded;
     /** The viewer has pressed a direction/OK: from then on the cursor is theirs, never moved for them. */
     private boolean userNavigated;
     private boolean firstShow = true;
@@ -174,20 +185,36 @@ public class MainActivity extends Activity {
     /** The snapshot on screen; the settings sheet re-applies it when a preference changes. */
     private JSONObject lastHa;
     private Frost haFrost;
-    private TextView haBig, haSub, haWeather, haForecast, haSun, haSolar, haRain, haNext, haPeople;
-    private View haWeatherRow, haForecastRow, haSunRow, haSolarRow, haRainRow, haNextRow, haPeopleRow;
-    private ImageView haSolarIcon;
-    // Six tiles in two rows of three: solar, battery, house load / inside, AC, bins.
-    private static final String[] HA_KEYS = {"solar", "battery", "house", "inside", "ac", "bins"};
-    private static final String[] HA_LABELS = {"Solar", "Battery", "Home", "Inside", "AC", "Bins"};
-    private static final int[] HA_ICONS = {R.drawable.ic_solar, R.drawable.ic_battery, R.drawable.ic_house,
-            R.drawable.ic_thermo, R.drawable.ic_ac, R.drawable.ic_bins};
-    private final View[] haTileBox = new View[6];
-    private final TextView[] haTileValue = new TextView[6];
-    private final TextView[] haTileLabel = new TextView[6];
-    private final ImageView[] haTileIcon = new ImageView[6];
-    /** A row whose three cells are all empty is taken out of the sheet rather than left as a gap. */
-    private final View[] haTileRows = new View[2];
+    private TextView haBig, haSub, haWeather, haForecast, haSun, haRain, haNext, haPeople;
+    private View haWeatherRow, haForecastRow, haSunRow, haRainRow, haNextRow, haPeopleRow;
+    /** One wide energy card with a day's sparkline; the old solar/battery/home tiles live here. */
+    private LinearLayout haEnergyCard;
+    private TextView haEnergyLabel, haEnergyValue, haEnergySub;
+    private Spark haSpark;
+    /** The action strip: up to four pressable commands, written into the snapshot by HA. */
+    private LinearLayout haActions;
+    private String haActionsSig = "";
+    private long lastActionAt;
+    /** One row of three bigger tiles: inside, air con, bins. */
+    private static final String[] HA_KEYS = {"inside", "ac", "bins"};
+    private static final String[] HA_LABELS = {"Inside", "Air con", "Bins"};
+    private static final int[] HA_ICONS = {R.drawable.ic_thermo, R.drawable.ic_ac, R.drawable.ic_bins};
+    private final View[] haTileBox = new View[3];
+    private final TextView[] haTileValue = new TextView[3];
+    private final TextView[] haTileLabel = new TextView[3];
+    private final ImageView[] haTileIcon = new ImageView[3];
+    private View haTileRow;
+    /** The alert pill in the greeting row. */
+    private TextView alertChip;
+    private static final long HA_FAST_MS = 3000, HA_SLOW_MS = 15000;
+    private static final String HA_HIST = "solar_history";
+
+    /** One quick action from the snapshot, or the built-in PS5 webhook. */
+    static final class FeedAction {
+        String id, label, sub, url;
+        int icon;
+        boolean active;
+    }
     /** The one accent colour on the home screen, and it only ever means "look at this". */
     private static final int HA_ALERT = 0xFFFFC857;
     private static final int HA_LABEL = 0x99FFFFFF;
@@ -206,20 +233,36 @@ public class MainActivity extends Activity {
     private boolean motionFull = true;
     private FrameLayout launchVeil;
     private String familyName, deviceName;
-    private int pollN;
+    /** When the Plex keep/new feeds last ran; their clock is five minutes, not the panel's. */
+    private long lastFeedAt;
+    /** One HA fetch at a time: a slow response must never land on a newer snapshot. */
+    private boolean haInFlight;
+    private long haRequestSeq, haAppliedSeq;
     private final Runnable haPoll = new Runnable() {
         @Override public void run() {
             fetchHa();
-            if (pollN++ % 20 == 0) { fetchNow(); fetchKeep(); }
-            handler.postDelayed(this, 15000);
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastFeedAt >= 5 * 60 * 1000L) {
+                lastFeedAt = now;
+                fetchNow();
+                fetchKeep();
+            }
+            // The sheet is a live control surface: while it is open, a change made on a phone
+            // should show up before the viewer looks back up, not fifteen seconds later.
+            handler.postDelayed(this, haOpen ? HA_FAST_MS : HA_SLOW_MS);
         }
     };
 
     private final BroadcastReceiver tick = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { updateClock(); updateWifi(); }
     };
+    /** One rebuild for a burst of package events, not one per event. */
+    private final Runnable reloadApps = this::buildApps;
     private final BroadcastReceiver packages = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { buildApps(); }
+        @Override public void onReceive(Context c, Intent i) {
+            handler.removeCallbacks(reloadApps);
+            handler.postDelayed(reloadApps, 600);
+        }
     };
 
     // ---------------------------------------------------------------- lifecycle
@@ -241,6 +284,7 @@ public class MainActivity extends Activity {
         hidden.add(getPackageName());
         liveTvPkg = getString(R.string.live_tv_package);
         inputPickerPkg = getString(R.string.input_picker_package);
+        launcherOnlyApps = getResources().getStringArray(R.array.launcher_only_apps);
         cols = getResources().getInteger(R.integer.columns);
         familyName = getString(R.string.family_name);
         deviceName = getString(R.string.device_name);
@@ -263,7 +307,12 @@ public class MainActivity extends Activity {
             }
         });
         // One place hears every focus move on the screen; the parallax is its only listener.
-        rootView.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> leanWallpaper(now));
+        // The grid's floor follows the cursor: it belongs to a grid tile, not to a chip, the block,
+        // the dock or a card. Leaving it on dimmed Home after moving back up.
+        rootView.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
+            leanWallpaper(now);
+            dimBackdrop(gridCards.contains(now));
+        });
 
         IntentFilter pf = new IntentFilter();
         pf.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -297,14 +346,8 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(haPoll);
         handler.post(haPoll);
         startNowRotation();
-        if (pendingFocusPkg != null) {   // keep the cursor on an app we just moved
-            for (View c : dockCards) if (((App) c.getTag()).pkg.equals(pendingFocusPkg)) lastFocusedId = c.getId();
-            for (View c : gridCards) if (((App) c.getTag()).pkg.equals(pendingFocusPkg)) lastFocusedId = c.getId();
-            pendingFocusPkg = null;
-        }
-        View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
-        if (last == null && !dockCards.isEmpty()) last = dockCards.get(0);
-        focusNow(last);
+        handler.removeCallbacks(reloadApps);   // the changed check below is the one rebuild
+        focusNow(homeFocusTarget());
         // Twice: once before the backdrop has loaded and once after, since a cold start can hand
         // the backdrop the first focusable slot and leave the cursor above the dock.
         handler.postDelayed(this::settleFirstFocus, 400);
@@ -315,6 +358,22 @@ public class MainActivity extends Activity {
         // New photo on return if the current one has been up for the full interval.
         if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Fire OS's boot-time "Unable to Detect Your Remote" dialog, or the Home-key cover, can
+        // hold the window focus while onResume's focus request is still pending. When it goes,
+        // put the cursor back on the app that should greet the viewer. The settle timers are not
+        // enough: they run while the window is unfocused and lose the race.
+        if (!hasFocus || userNavigated) return;
+        View now = getCurrentFocus();
+        if (now != null && now.getTag() instanceof App) return;   // a dock or grid app tile
+        if (now != null && dockCards.contains(now)) return;
+        handler.postDelayed(() -> {
+            if (!userNavigated) focusNow(homeFocusTarget());
+        }, 150);
     }
 
     @Override
@@ -336,7 +395,13 @@ public class MainActivity extends Activity {
         visible = false;
         super.onPause();
         getSharedPreferences("tvhome", 0).edit().putBoolean("foreground", false).apply();
+        // The app under the cursor should greet the viewer on the next cold start.
+        View focus = getCurrentFocus();
+        if (focus != null && focus.getTag() instanceof App)
+            getSharedPreferences("launcher", MODE_PRIVATE).edit()
+                    .putString("focus_pkg", ((App) focus.getTag()).pkg).apply();
         handler.removeCallbacks(rotateWallpaper);
+        handler.removeCallbacks(reloadApps);
         handler.removeCallbacks(haPoll);
         stopNowRotation();
         handler.removeCallbacks(idle);
@@ -353,6 +418,10 @@ public class MainActivity extends Activity {
                 haScrim.setVisibility(View.GONE);
             }
         }
+        // Every pause restores the chrome, not only one that closes the sheet: a pause during
+        // closeHa()'s fade, or after Home already closed it, could otherwise leave the clock,
+        // the actions, the cards and the dock faded for the next visit.
+        restoreHomeChrome();
         unregisterReceiver(tick);
         if (scrollGlide != null) scrollGlide.cancel();
         if (inputsPopup != null) inputsPopup.dismiss();
@@ -360,6 +429,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(reloadApps);
         unregisterReceiver(packages);
         super.onDestroy();
     }
@@ -372,7 +442,9 @@ public class MainActivity extends Activity {
         // Jump to a photo by its place in assets/wallpapers (0-based): --ei wall 8
         int wall = intent == null ? -1 : intent.getIntExtra("wall", -1);
         if (wall >= 0 && wall < wallpapers.length) {
-            wallIndex = wall - 1;
+            // nextWallpaper() advances by one, so step back from the requested photo. -1 means
+            // "resume the saved photo", which is why --ei wall 0 used to open photo 1.
+            wallIndex = Math.floorMod(wall - 1, wallpapers.length);
             nextWallpaper();
         }
         if (pv != null) {
@@ -476,7 +548,7 @@ public class MainActivity extends Activity {
         final int screenH = getResources().getDisplayMetrics().heightPixels;
         content.addView(page, new LinearLayout.LayoutParams(-1, screenH));
 
-        // One column: the clock and its lines, then the card. Both read left-aligned at 48dp.
+        // One column: the clock and its lines, then the card. Both read left-aligned at the safe margin.
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
         left.setClipChildren(false);
@@ -510,13 +582,15 @@ public class MainActivity extends Activity {
 
         appsLabel = text(Typo.SECTION, "sans-serif-semibold", 0xE6FFFFFF);
         appsLabel.setText("Apps");
-        content.addView(appsLabel, llp(-2, -2, dp(48), dp(24), 0, dp(10)));
+        // The safe margin, as the clock block and the dock keep: 48dp put the outer columns of the
+        // grid outside it, which is where a TV's overscan can cut them.
+        content.addView(appsLabel, llp(-2, -2, dp(HomeTheme.SAFE), dp(24), 0, dp(10)));
 
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setClipChildren(false);
         grid.setClipToPadding(false);
-        content.addView(grid, llp(-1, -2, dp(48), 0, dp(48), dp(160)));
+        content.addView(grid, llp(-1, -2, dp(HomeTheme.SAFE), 0, dp(HomeTheme.SAFE), dp(160)));
 
         // Above the scroll view, so the sheet slides over the dock and the row rather than with them.
         haScrim = new View(this);
@@ -663,7 +737,8 @@ public class MainActivity extends Activity {
         statusBlock.setOnFocusChangeListener((v, has) -> {
             bg.setColor(has ? 0x14FFFFFF : Color.TRANSPARENT);
             if (statusHint != null)
-                statusHint.animate().alpha(has ? 1f : 0f)
+                statusHint.animate().alpha(has && (alertChip == null
+                        || alertChip.getVisibility() != View.VISIBLE) ? 1f : 0f)
                         .setDuration(HomeTheme.MS_FOCUS).start();
         });
 
@@ -679,6 +754,26 @@ public class MainActivity extends Activity {
         greetRow.setGravity(Gravity.CENTER_VERTICAL);
         greetRow.setClipChildren(false);
         greetRow.addView(greet, new LinearLayout.LayoutParams(0, -2, 1f));
+        // A single amber pill beside the greeting: bins tonight, the washing, a door. It costs no
+        // height, and it is the one accent on screen until the viewer opens the sheet.
+        alertChip = text(Typo.CAPTION, "sans-serif-semibold", HA_ALERT);
+        alertChip.setSingleLine(true);
+        alertChip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        alertChip.setIncludeFontPadding(false);
+        alertChip.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable alertBg = new GradientDrawable();
+        alertBg.setCornerRadius(dp(14));
+        alertBg.setColor(0x3DFFC857);
+        alertBg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), 0x59FFC857);
+        alertChip.setBackground(alertBg);
+        alertChip.setPadding(dp(10), dp(4), dp(11), dp(4));
+        // A long alert must not eat the greeting beside it; it gets one ellipsis instead.
+        alertChip.setMaxWidth(dp(180));
+        alertChip.setOnClickListener(v -> openHa());
+        alertChip.setVisibility(View.GONE);
+        LinearLayout.LayoutParams alertLp = new LinearLayout.LayoutParams(-2, -2);
+        alertLp.leftMargin = dp(10);
+        greetRow.addView(alertChip, alertLp);
         // A quiet hint inside the block's own highlight: it says where OK goes without adding a
         // line that would push the clock block into the Now row.
         statusHint = text(14, "sans-serif-medium", HomeTheme.TEXT_60);
@@ -835,13 +930,23 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setClipChildren(false);
+        // One quiet glass cluster instead of four loose circles: the chips keep their own focus
+        // treatment, but at rest they read as a single control, not four things asking for a look.
+        row.setPadding(dp(8), dp(8), dp(8), dp(8));
+        row.setClipToPadding(false);
+        GradientDrawable cluster = HomeTheme.glassPill(HomeTheme.ACTION_SIZE / 2 + 8,
+                getResources().getDisplayMetrics().density);
+        glasses.add(cluster);
+        row.setBackground(cluster);
         String aerial = getString(R.string.aerial_url);
         if (!aerial.isEmpty()) {
             aerialChip = chip(R.drawable.ic_aerial, () -> "Free-to-air TV", v -> switchToAerial(aerial));
             row.addView(aerialChip, llp(-2, dp(HomeTheme.ACTION_SIZE), 0, 0, dp(HomeTheme.ACTION_GAP), 0));
         }
+        // The chip opens the launcher's own Settings sheet, already on Network, instead of
+        // throwing the viewer into Amazon's full-screen settings from the home screen.
         netChip = chip(isEthernet() ? R.drawable.ic_ethernet : R.drawable.ic_wifi,
-                () -> netLabel, v -> openWifiSettings());
+                () -> netLabel, v -> showSettings());
         row.addView(netChip, llp(-2, dp(HomeTheme.ACTION_SIZE), 0, 0, dp(HomeTheme.ACTION_GAP), 0));
         actionApps = chip(R.drawable.ic_apps, () -> "All apps", v -> showAllApps());
         row.addView(actionApps, llp(-2, dp(HomeTheme.ACTION_SIZE), 0, 0, dp(HomeTheme.ACTION_GAP), 0));
@@ -859,7 +964,7 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * The top-right controls, drawn the way tvOS draws its own: an icon in a 44dp glass circle at
+     * The top-right controls, drawn the way tvOS draws its own: an icon in a 40dp glass circle at
      * rest, and under the cursor a white capsule with dark ink that says what it does. The network
      * chip's label is the network itself.
      */
@@ -873,16 +978,20 @@ public class MainActivity extends Activity {
         b.setTag(iconRes);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(HomeTheme.ACTION_SIZE / 2));
-        bg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), HomeTheme.GLASS_EDGE);
+        // Transparent at rest: the cluster behind it carries the glass, so the four icons do not
+        // each draw their own ring inside it.
+        bg.setColor(Color.TRANSPARENT);
         b.setBackground(bg);
         chips.add(b);
         paintChip(b, iconRes, false, "");
         b.setOnClickListener(click);
         b.setOnFocusChangeListener((v, has) -> {
             paintChip(b, (Integer) v.getTag(), has, label.get());
-            v.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f)
-                    .setInterpolator(has ? HomeTheme.settle() : HomeTheme.ease())
-                    .setDuration(HomeTheme.MS_FOCUS).start();
+            // The fill and the label are the cue. The old 1.06 scale fought the cluster's
+            // padding, so the white pill overflowed the glass at its top and right edges. The
+            // label changes the chip's width, so the cluster must measure again in the same pass.
+            if (v.getParent() instanceof View) ((View) v.getParent()).requestLayout();
+            b.post(() -> { if (b.getParent() instanceof View) ((View) b.getParent()).requestLayout(); });
             if (has) lastFocusedId = v.getId();
         });
         return b;
@@ -925,7 +1034,7 @@ public class MainActivity extends Activity {
         chip.setText(text);
         chip.setCompoundDrawablePadding(text.isEmpty() ? 0 : dp(8));
         chip.setPadding(dp(12), 0, dp(text.isEmpty() ? 12 : 18), 0);
-        ((GradientDrawable) chip.getBackground()).setColor(focused ? 0xF2FFFFFF : glassColor);
+        ((GradientDrawable) chip.getBackground()).setColor(focused ? 0xF2FFFFFF : Color.TRANSPARENT);
     }
 
     // ---------------------------------------------------------------- Now Showing
@@ -934,7 +1043,7 @@ public class MainActivity extends Activity {
     private static final class NowPane {
         FrameLayout root;
         ImageView art, badge;
-        View dot, scrim, words;
+        View scrim, words, bar, barFill;
         TextView source, title, meta;
     }
 
@@ -971,11 +1080,11 @@ public class MainActivity extends Activity {
             return root.getVisibility() == View.VISIBLE && !items.isEmpty();
         }
 
-        /** The item's full-bleed still, or null when it only has a logo or a transparent mark. */
+        /** The item's full-bleed still, or null when the guide says it is a channel mark. */
         Bitmap still(int i) {
             if (i < 0 || i >= items.size() || i >= images.size()) return null;
             Bitmap img = images.get(i);
-            return img != null && !items.get(i).artfit && !img.hasAlpha() ? img : null;
+            return img != null && items.get(i).isStill() ? img : null;
         }
 
         void advance() {
@@ -1042,11 +1151,15 @@ public class MainActivity extends Activity {
             Feed.Item it = items.get(i);
             Bitmap logo = logos.get(i), img = images.get(i);
             Bitmap badge = i < badges.size() ? badges.get(i) : null;
-            // A still fills the card; a logo or a transparent mark cannot be cropped, so it is
-            // contained at the card's right end, clear of the words, on the plain glass.
-            boolean still = img != null && !it.artfit && !img.hasAlpha();
+            // A still fills the card even when it carries transparency: treating every alpha
+            // image as a logo left a small mark stuck in a corner of the card. `artfit` is the
+            // guide's own word for a channel logo, so that is what decides containment now.
+            boolean still = img != null && it.isStill();
             Bitmap art = still ? img : (logo != null ? logo : img);
             p.art.setImageBitmap(art);
+            // A live card with no still falls back to the channel's mark: keep it faint, so it reads
+            // as a watermark on the glass instead of a bright plate beside the words.
+            p.art.setImageAlpha(still || !it.live() ? 255 : 90);
             p.art.setScaleType(still ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
             int cardW = root.getWidth() > 0 ? root.getWidth() : dp(HomeTheme.NOW_W);
             int markLeft = cardW - dp(HomeTheme.NOW_MARK_W);
@@ -1056,15 +1169,37 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams wlp = (FrameLayout.LayoutParams) p.words.getLayoutParams();
             wlp.rightMargin = dp(still ? HomeTheme.NOW_PAD : HomeTheme.NOW_MARK_W);
             p.words.setLayoutParams(wlp);
-            p.title.setText(it.title);
             boolean isLive = it.live();
-            // No brand on the eyebrow: the dock calls that app Live TV now, and "on TiviMate"
-            // only brings back the name that confused the point of it.
-            p.source.setText(isLive ? "Live now"
-                    : "Now Showing on " + (it.app.isEmpty() ? "Plex" : it.app));
-            android.graphics.drawable.Drawable dbg = p.dot.getBackground();
-            if (dbg instanceof GradientDrawable)
-                ((GradientDrawable) dbg).setColor(isLive ? 0xFFFF453A : 0xFFE5A00D);
+            // One chip names the source: LIVE for the guide, NEW ON PLEX for the marquee. It reads
+            // from the couch where the old 8dp dot did not, and the chip's colour still does the
+            // work the dot's did.
+            p.source.setText(isLive ? "LIVE" : "NEW ON PLEX");
+            p.source.setTextColor(isLive ? 0xFFFFFFFF : 0xFF1A1200);
+            GradientDrawable chip = new GradientDrawable();
+            chip.setCornerRadius(dp(4));
+            chip.setColor(isLive ? 0xFFFF453A : 0xFFE5A00D);
+            p.source.setBackground(chip);
+            // A long title steps down before it is cut, the way the hero title does. The floor is
+            // the card's own 16sp, so the caption and the title still share one scale.
+            android.graphics.Paint tp = new android.graphics.Paint();
+            tp.setTypeface(Typo.semibold(MainActivity.this));
+            int titleAvail = cardW - dp(HomeTheme.NOW_PAD)
+                    - dp(still ? HomeTheme.NOW_PAD : HomeTheme.NOW_MARK_W) - dp(2);
+            float titleSp = TitleFit.size(it.title, 20f, 16f, titleAvail, (text, size) -> {
+                tp.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size,
+                        getResources().getDisplayMetrics()));
+                return tp.measureText(text);
+            });
+            p.title.setText(it.title);
+            p.title.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp);
+            // The live programme's elapsed share: a 2dp capsule inside the bottom edge. A card
+            // with no start and end (every Plex card) keeps it hidden.
+            double prog = it.liveProgress(System.currentTimeMillis() / 1000L);
+            int trackW = cardW - 2 * dp(HomeTheme.NOW_PAD);
+            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) p.barFill.getLayoutParams();
+            flp.width = Math.round((float) (trackW * prog));
+            p.barFill.setLayoutParams(flp);
+            p.bar.setVisibility(prog > 0 && prog < 1 ? View.VISIBLE : View.GONE);
             String meta = nowMeta(it);
             // A live card's channel mark stands where the channel's name was: "7AFL \u00B7 until 21:39"
             // becomes the EPG logo and the time. The name is still the fallback when the guide has no icon.
@@ -1161,10 +1296,12 @@ public class MainActivity extends Activity {
 
         card.setOnClickListener(v -> deck.open());
         card.setOnFocusChangeListener((v, has) -> {
-            // Highlighted in place: the rim and a lighter glass, no size change, so the 14dp gutter
+            // Highlighted in place: the rim and a deeper glass, no size change, so the 14dp gutter
             // between the cards (and down to the dock) is the same gap, focused or not.
             halo.setStroke(dp(2), has ? 0xB3FFFFFF : 0x00FFFFFF);
-            glass.setColor(has ? 0x7A101014 : glassColor);
+            // Keep the pane in both states: setColor would flatten the gradient the card arrived
+            // with, so a card that has been focused once lost its lit edge for the rest of the evening.
+            HomeTheme.fillGlass(glass, has ? 0x7A101014 : glassColor);
             // Focus is the pause: OK must open exactly what is on screen.
             handler.removeCallbacks(deck.tick);
             if (!has) deck.start();   // back on its own slot, not on whichever moment focus left
@@ -1200,24 +1337,19 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_VERTICAL);
+        // The words sit above the bar's band, not over it.
+        col.setPadding(0, 0, 0, dp(HomeTheme.NOW_BAR_BAND));
 
-        // The eyebrow says where it is playing: a red dot for "live now" on TiviMate, an amber one
-        // for the marquee line when it is a new title on Plex.
+        // One chip names the source: red LIVE, amber NEW ON PLEX. A chip reads at couch distance
+        // where the old 8dp dot did not.
         LinearLayout eyebrow = new LinearLayout(this);
         eyebrow.setOrientation(LinearLayout.HORIZONTAL);
         eyebrow.setGravity(Gravity.CENTER_VERTICAL);
-        View dot = new View(this);
-        GradientDrawable dg = new GradientDrawable();
-        dg.setShape(GradientDrawable.OVAL);
-        dg.setColor(0xFFFF453A);
-        dot.setBackground(dg);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
-        dlp.rightMargin = dp(9);
-        eyebrow.addView(dot, dlp);
-        TextView source = text(16, "sans-serif-medium", 0xCCFFFFFF);
-        source.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        TextView source = text(14, "sans-serif-semibold", Color.WHITE);
+        source.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        source.setLetterSpacing(0.08f);
         source.setSingleLine(true);
-        source.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        source.setPadding(dp(7), dp(3), dp(7), dp(3));
         eyebrow.addView(source, new LinearLayout.LayoutParams(-2, -2));
         col.addView(eyebrow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1247,8 +1379,29 @@ public class MainActivity extends Activity {
         col.addView(metaRow, llp(-1, -2, 0, dp(4), 0, 0));
         root.addView(col, lp(-1, -2, Gravity.CENTER_VERTICAL,
                 dp(HomeTheme.NOW_PAD), 0, dp(HomeTheme.NOW_MARK_W), 0));
+        // The live programme's progress: a 2dp capsule inside the card's bottom edge. The track is
+        // the card's full inside width; the fill is scaled in render().
+        FrameLayout track = new FrameLayout(this);
+        GradientDrawable tg = new GradientDrawable();
+        tg.setCornerRadius(dp(1));
+        tg.setColor(0x33FFFFFF);
+        track.setBackground(tg);
+        track.setVisibility(View.GONE);
+        View fill = new View(this);
+        GradientDrawable fg = new GradientDrawable();
+        fg.setCornerRadius(dp(1));
+        fg.setColor(0xCCFFFFFF);
+        fill.setBackground(fg);
+        track.addView(fill, new FrameLayout.LayoutParams(0, -1));
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-1, dp(HomeTheme.NOW_BAR_H));
+        tlp.gravity = Gravity.BOTTOM;
+        tlp.leftMargin = dp(HomeTheme.NOW_PAD);
+        tlp.rightMargin = dp(HomeTheme.NOW_PAD);
+        tlp.bottomMargin = dp(HomeTheme.NOW_BAR_BOTTOM);
+        root.addView(track, tlp);
         p.words = col;
-        p.dot = dot;
+        p.bar = track;
+        p.barFill = fill;
         p.badge = badge;
         p.source = source;
         p.title = title;
@@ -1382,7 +1535,8 @@ public class MainActivity extends Activity {
         }
         StringBuilder sb = new StringBuilder();
         for (Feed.Item it : items) {
-            sb.append(it.title).append('|').append(it.image).append('|')
+            sb.append(it.title).append('|').append(it.sub).append('|')
+                    .append(it.start).append('|').append(it.image).append('|')
                     .append(it.logo).append('|').append(it.badge).append('|')
                     .append(it.until).append('|');
         }
@@ -1433,7 +1587,7 @@ public class MainActivity extends Activity {
         if (!it.channel.isEmpty()) sb.append(it.channel);
         if (it.until > 0) {
             if (sb.length() > 0) sb.append(" \u00B7 ");
-            sb.append("ends ").append(Times.clockTime(it.until,
+            sb.append("until ").append(Times.clockTime(it.until,
                     android.text.format.DateFormat.is24HourFormat(this),
                     java.time.ZoneId.systemDefault()));
         }
@@ -1548,6 +1702,7 @@ public class MainActivity extends Activity {
             else { sheen.animate().cancel(); sheen.setAlpha(0f); }
             if (!has) return;
             lastFocusedId = v.getId();
+            focusPkg = app.pkg;
             glideTo(0);
         });
         holder.setOnClickListener(v -> {
@@ -1555,10 +1710,7 @@ public class MainActivity extends Activity {
             getSharedPreferences("launches", MODE_PRIVATE).edit()
                     .putLong(app.pkg, System.currentTimeMillis()).apply();
             zoomOpen(tile, app);
-            boolean opened = launch(new Intent(Intent.ACTION_MAIN)
-                    .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-                    .setComponent(app.component)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            boolean opened = openApp(app);
             if (!opened) { pressUndo(v, HomeTheme.DOCK_FOCUS_SCALE); clearVeil(true); }
         });
         holder.setOnLongClickListener(v -> { showAppMenu(v, app); return true; });
@@ -1619,7 +1771,10 @@ public class MainActivity extends Activity {
     private void showAllApps() {
         if (gridCards.isEmpty()) return;
         gridCards.get(0).requestFocus();
-        scrollToRow(gridCards.get(0));
+        // Land on the section, not on a card halfway down the page: the "Apps" heading stays
+        // above the first row, so the grid reads as a page of apps, not a strip of cards that
+        // starts nowhere. The focus listener has already asked for its own row; this wins.
+        glideTo(Math.max(0, appsLabel.getTop() - dp(56)));
     }
 
     /** Opens a Plex item's own URI when the app accepts it, otherwise the app itself. */
@@ -1920,11 +2075,16 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- settings
 
     private final List<View> settingsRows = new ArrayList<>();
+    /** The scrolling Settings list, so a focused row can be lifted clear of the sheet's foot. */
+    private android.widget.ScrollView settingsScroll;
     private TextView batterySignValue;
+    /** The Network row's second line, kept live so the sheet does not show a stale name. */
+    private TextView settingsNetSub;
 
     private FrameLayout buildSettingsPage() {
         FrameLayout page = new FrameLayout(this);
-        page.setBackgroundColor(0xB3000000);
+        // The photo still shows a little behind the sheet, so the glass has something to sit on.
+        page.setBackgroundColor(0x9E000000);
         page.setVisibility(View.GONE);
         page.setClickable(true);
         page.setOnClickListener(v -> hideSettings());
@@ -1934,8 +2094,10 @@ public class MainActivity extends Activity {
         sheet.setPadding(dp(28), dp(24), dp(28), dp(20));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(24));
-        bg.setColor(0xF20E0E10);
-        bg.setStroke(dp(1), 0x1FFFFFFF);
+        // The same lit pane as the dock and the Home Assistant sheet: a highlight on the top
+        // edge, a tinted body and a shaded foot, not one flat dark rectangle.
+        HomeTheme.fillGlass(bg, 0xF00E0E10);
+        bg.setStroke(dp(1), 0x14FFFFFF);
         sheet.setBackground(bg);
         sheet.setClickable(true);   // a click on the sheet is not a click outside it
         sheet.setOnClickListener(v -> { });
@@ -1946,18 +2108,27 @@ public class MainActivity extends Activity {
         TextView hint = text(Typo.CAPTION, "sans-serif", HomeTheme.TEXT_60);
         hint.setText("Back returns home");
         sheet.addView(hint, llp(-2, -2, 0, dp(2), 0, dp(18)));
+        // A quiet rule marks where the fixed header ends and the scrolling list begins, so a
+        // half-row at the top reads as a list edge rather than as a clipped row.
+        View listRule = new View(this);
+        listRule.setBackgroundColor(0x14FFFFFF);
+        sheet.addView(listRule, llp(-1, dp(1), 0, 0, 0, dp(8)));
 
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
         settingsRows.clear();
 
-        rows.addView(settingsRow("Network", netLabel, v -> openWifiSettings()));
+        rows.addView(settingsHeader("TV and network"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
+        View netRow = settingsRow("Network", netLabel, v -> openWifiSettings());
+        settingsNetSub = (TextView) ((LinearLayout) netRow).getChildAt(1);
+        rows.addView(netRow);
         if (hasPassthroughInputs()) {
             rows.addView(settingsRow("Inputs", "Switch HDMI source", v -> {
                 hideSettings();
                 showInputs(v);
             }));
         }
+        rows.addView(settingsHeader("Home screen"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
         rows.addView(batteryRow());
         rows.addView(soundsRow());
         rows.addView(motionRow());
@@ -1967,6 +2138,7 @@ public class MainActivity extends Activity {
             hideSettings();
             startActivity(new Intent(this, DarkActivity.class));
         }));
+        rows.addView(settingsHeader("Amazon"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
         rows.addView(settingsRow("Check for updates", "Amazon's update page",
                 v -> openSystemUpdate()));
         rows.addView(settingsRow("Amazon settings", "Display, apps, device",
@@ -1976,11 +2148,28 @@ public class MainActivity extends Activity {
         android.widget.ScrollView rowsScroll = new android.widget.ScrollView(this);
         rowsScroll.setVerticalScrollBarEnabled(false);
         rowsScroll.setFocusable(false);
+        // Air above the first row and below the last: a focused row at either end used to sit
+        // flush against the scroll window and read as cut off.
+        rowsScroll.setClipToPadding(false);
+        // Air below the last row, so a focused row scrolls clear of the sheet's foot. No fade:
+        // the dark band at the bottom read as a shadow, not as a hint.
+        rowsScroll.setPadding(0, dp(4), 0, dp(28));
         rowsScroll.addView(rows, new FrameLayout.LayoutParams(-1, -2));
         sheet.addView(rowsScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        settingsScroll = rowsScroll;
+        wireSettingsFocus();
 
-        page.addView(sheet, lp(560, -1, Gravity.CENTER, 0, dp(40), 0, dp(40)));
+        page.addView(sheet, lp(600, -1, Gravity.CENTER, 0, dp(28), 0, dp(28)));
         return page;
+    }
+
+    /** A quiet group name in the Settings list. It takes no focus, so the D-pad steps over it. */
+    private View settingsHeader(String label) {
+        TextView t = text(Typo.CAPTION, "sans-serif-medium", HomeTheme.TEXT_60);
+        t.setText(label.toUpperCase(Locale.US));
+        t.setLetterSpacing(0.08f);
+        t.setFocusable(false);
+        return t;
     }
 
     private View settingsRow(String label, String sub, View.OnClickListener click) {
@@ -2003,7 +2192,12 @@ public class MainActivity extends Activity {
         s.setSingleLine(true);
         s.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(s, llp(-1, -2, 0, dp(2), 0, 0));
-        row.setOnFocusChangeListener((v, has) -> bg.setColor(has ? 0x1FFFFFFF : Color.TRANSPARENT));
+        row.setOnFocusChangeListener((v, has) -> {
+            // A quiet fill, no outline: the hairline read as a box drawn around the row.
+            bg.setColor(has ? 0x1AFFFFFF : Color.TRANSPARENT);
+            bg.setStroke(0, Color.TRANSPARENT);
+            if (has) keepSettingsRowVisible(row);
+        });
         row.setOnClickListener(click);
         settingsRows.add(row);
         return row;
@@ -2129,6 +2323,8 @@ public class MainActivity extends Activity {
         if (settingsPage == null) return;
         hideContinue();
         settingsShown = true;
+        // A list left at its foot from the last visit must greet the viewer at the top again.
+        if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
         settingsPage.setVisibility(View.VISIBLE);
         settingsPage.setAlpha(0f);
         settingsPage.animate().alpha(1f).setDuration(HomeTheme.MS_REVEAL).withLayer().start();
@@ -2139,6 +2335,45 @@ public class MainActivity extends Activity {
                 .setDuration(HomeTheme.MS_REVEAL + 80).start();
         scroll.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if (!settingsRows.isEmpty()) settingsRows.get(0).requestFocus();
+    }
+
+    /**
+     * One D-pad chain down the Settings list. The ScrollView's own focus search can leave the
+     * last row out, and its reveal scroll stops at the physical edge: the focused row then sits
+     * half under the sheet's foot. This keeps the cursor in the list and gives every row air.
+     */
+    private void wireSettingsFocus() {
+        for (int i = 0; i < settingsRows.size(); i++) {
+            View row = settingsRows.get(i);
+            row.setNextFocusUpId(i > 0 ? settingsRows.get(i - 1).getId() : row.getId());
+            row.setNextFocusDownId(i + 1 < settingsRows.size() ? settingsRows.get(i + 1).getId() : row.getId());
+            row.setNextFocusLeftId(row.getId());
+            row.setNextFocusRightId(row.getId());
+        }
+    }
+
+    /** Scrolls a focused Settings row fully inside the list, with the list's own air below it. */
+    private void keepSettingsRowVisible(View row) {
+        if (settingsScroll == null) return;
+        settingsScroll.post(() -> {
+            View child = settingsScroll.getChildAt(0);
+            int h = settingsScroll.getHeight();
+            if (child == null || h <= 0 || row.getHeight() <= 0) return;
+            int padTop = settingsScroll.getPaddingTop();
+            int padBottom = settingsScroll.getPaddingBottom();
+            int max = Math.max(0, child.getHeight() + padTop + padBottom - h);
+            int top = row.getTop() + child.getTop();
+            int bottom = top + row.getHeight();
+            int y = settingsScroll.getScrollY();
+            int target = y;
+            if (top - dp(6) < y + padTop) {
+                target = top - padTop - dp(6);
+            } else if (bottom + dp(6) > y + h - padBottom) {
+                target = bottom - h + padBottom + dp(6);
+            }
+            target = Math.max(0, Math.min(max, target));
+            if (target != y) settingsScroll.smoothScrollTo(0, target);
+        });
     }
 
     /** False from the moment Settings starts closing, so a quick reopen survives the fade. */
@@ -2167,9 +2402,8 @@ public class MainActivity extends Activity {
         haPanel = new LinearLayout(this);
         haPanel.setOrientation(LinearLayout.VERTICAL);
         // The vertical padding is deliberately uneven: the hero's cap leaves more air above it than
-        // its digits occupy, so an even 16/16 reads as a block sitting high in the glass. 25/7 moves
-        // the text and tiles down 9dp and keeps the sum at 32, so the sheet itself never moves.
-        haPanel.setPadding(dp(24), dp(25), dp(24), dp(7));
+        // its digits occupy, so an even 16/16 reads as a block sitting high in the glass.
+        haPanel.setPadding(dp(24), dp(18), dp(24), dp(6));
         haFrost = new Frost(haPanel, dp(24), Math.max(1, dp(1)));
         haPanel.setBackground(haFrost);
         // No elevation: on API 28 the shadow of a rounded sheet is drawn as a plain rectangle, which
@@ -2184,8 +2418,6 @@ public class MainActivity extends Activity {
         Typo.numbers(haBig);
         haPanel.addView(haBig);
 
-        // Condition and "feels" share a line: the sheet has a fixed 492dp of screen on a 1080p TV,
-        // and a panel taller than that gets its last rows measured to nothing.
         haSub = text(Typo.BODY, "sans-serif-medium", 0xE6FFFFFF);
         haSub.setSingleLine(true);
         haSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2193,54 +2425,100 @@ public class MainActivity extends Activity {
 
         View rule = new View(this);
         rule.setBackgroundColor(0x1FFFFFFF);
-        haPanel.addView(rule, llp(-1, dp(1), 0, dp(12), 0, dp(10)));
+        haPanel.addView(rule, llp(-1, dp(1), 0, dp(10), 0, dp(8)));
 
-        // Bins carries "General · Tomorrow", so it gets the room; AC only ever says "Off".
-        final float[][] weights = {{1f, 1f, 1f}, {0.85f, 0.6f, 1.55f}};
-        for (int r = 0; r < 2; r++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            for (int c = 0; c < 3; c++) {
-                View tile = haTile(r * 3 + c);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, weights[r][c]);
-                p.setMargins(c == 0 ? 0 : dp(8), 0, 0, 0);
-                row.addView(tile, p);
-            }
-            haTileRows[r] = row;
-            haPanel.addView(row, llp(-1, -2, 0, 0, 0, r == 0 ? dp(10) : 0));
+        // Quick actions: up to four pressable commands from the snapshot (plus the PS5 webhook).
+        // The strip is empty and hidden until the snapshot actually offers something to press.
+        haActions = new LinearLayout(this);
+        haActions.setOrientation(LinearLayout.VERTICAL);
+        haActions.setClipChildren(false);
+        haActions.setVisibility(View.GONE);
+        haPanel.addView(haActions, llp(-1, -2, 0, 0, 0, dp(8)));
+
+        haEnergyCard = buildEnergyCard();
+        // Wrap the card around its contents: a two-line energy line plus the spark strip is
+        // taller than a fixed 108dp on some font scales, and a clipped curve reads as a bug.
+        haPanel.addView(haEnergyCard, llp(-1, -2, 0, 0, 0, dp(8)));
+
+        // One row of three bigger tiles instead of six small ones: inside, air con, bins.
+        final float[] weights = {1f, 0.9f, 1.45f};
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int c = 0; c < 3; c++) {
+            View tile = haTile(c);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, weights[c]);
+            p.setMargins(c == 0 ? 0 : dp(8), 0, 0, 0);
+            row.addView(tile, p);
         }
+        haTileRow = row;
+        haPanel.addView(row, llp(-1, -2, 0, 0, 0, dp(8)));
 
         // The weather outside, in the sheet's own line style: wind and humidity, then the sun.
         haWeather = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haWeatherRow = haLine(R.drawable.ic_wind, haWeather, 1);
-        haPanel.addView(haWeatherRow, llp(-1, -2, 0, dp(14), 0, 0));
+        haPanel.addView(haWeatherRow, llp(-1, -2, 0, dp(4), 0, 0));
         haForecast = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haForecast.setSingleLine(true);
         haForecastRow = haLine(R.drawable.ic_calendar, haForecast, 1);
-        haPanel.addView(haForecastRow, llp(-1, -2, 0, dp(5), 0, 0));
+        haPanel.addView(haForecastRow, llp(-1, -2, 0, dp(4), 0, 0));
         haSun = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haSunRow = haLine(R.drawable.ic_sun, haSun, 1);
-        haPanel.addView(haSunRow, llp(-1, -2, 0, dp(5), 0, 0));
-        haSolar = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
-        haSolarRow = haLine(R.drawable.ic_solar, haSolar, 1);
-        haSolarIcon = (ImageView) ((android.view.ViewGroup) haSolarRow).getChildAt(0);
-        haPanel.addView(haSolarRow, llp(-1, -2, 0, dp(5), 0, 0));
+        haPanel.addView(haSunRow, llp(-1, -2, 0, dp(4), 0, 0));
         haRain = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haRainRow = haLine(R.drawable.ic_rain, haRain, 2);
-        haPanel.addView(haRainRow, llp(-1, -2, 0, dp(5), 0, 0));
+        haPanel.addView(haRainRow, llp(-1, -2, 0, dp(4), 0, 0));
         haNext = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haNextRow = haLine(R.drawable.ic_calendar, haNext, 1);   // one line: the ellipsis, not a wrap
-        haPanel.addView(haNextRow, llp(-1, -2, 0, dp(5), 0, 0));
+        haPanel.addView(haNextRow, llp(-1, -2, 0, dp(4), 0, 0));
         haPeople = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haPeopleRow = haLine(R.drawable.ic_person, haPeople, 1);
-        haPanel.addView(haPeopleRow, llp(-1, -2, 0, dp(5), 0, 0));
-        // Who is home is the last line. Plex's "what is playing elsewhere" used to sit under it and
-        // pushed the sheet past the 492dp the panel has between its margins, which measured the
-        // last rows to nothing; one line of television elsewhere is not worth a clipped sheet.
+        haPanel.addView(haPeopleRow, llp(-1, -2, 0, dp(4), 0, 0));
         return haPanel;
     }
 
-    /** One cell of the sheet: icon over value over label, so three fit in 35% of the screen. */
+    /**
+     * One wide energy card: what the roof is making now, the battery and the house beside it, and
+     * the day's generation underneath. A sparkline of the last day runs through the glass; the
+     * first hours after a boot simply have no line until enough readings exist.
+     */
+    private LinearLayout buildEnergyCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(0x1FFFFFFF);
+        bg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), 0x24FFFFFF);
+        card.setBackground(bg);
+        card.setPadding(dp(12), dp(7), dp(12), dp(5));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        haEnergyLabel = text(Typo.CAPTION, "sans-serif-medium", HA_LABEL);
+        top.addView(haEnergyLabel);
+        haEnergyValue = text(26, "sans-serif-semibold", Color.WHITE);
+        Typo.numbers(haEnergyValue);
+        haEnergyValue.setSingleLine(true);
+        haEnergyValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // The headline has the whole row now: the day's total moved to the lines below, where it
+        // cannot touch the live figure.
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(0, -2, 1f);
+        vp.leftMargin = dp(8);
+        top.addView(haEnergyValue, vp);
+        card.addView(top);
+
+        // The curve gets its own strip under the words, so it is a shape to read at a glance
+        // instead of a faint scratch through the numbers.
+        haEnergySub = text(Typo.CAPTION, "sans-serif", HA_LABEL);
+        haEnergySub.setMaxLines(2);
+        haEnergySub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(haEnergySub, llp(-1, -2, 0, dp(2), 0, 0));
+        haSpark = new Spark(this);
+        card.addView(haSpark, llp(-1, dp(22), 0, dp(2), 0, 0));
+        return card;
+    }
+
+    /** One cell of the sheet: icon over a big value over its label. */
     private View haTile(int i) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -2249,14 +2527,14 @@ public class MainActivity extends Activity {
         icon.setImageResource(HA_ICONS[i]);
         icon.setImageTintList(android.content.res.ColorStateList.valueOf(HA_LABEL));
         box.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView value = text(Typo.BODY, "sans-serif-semibold", Color.WHITE);
+        TextView value = text(22, "sans-serif-semibold", Color.WHITE);
         value.setGravity(Gravity.CENTER);
-        value.setMaxLines(2);   // "General \u00b7 Tomorrow" wraps instead of being cut
+        value.setSingleLine(true);
         value.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        value.setIncludeFontPadding(false);   // Inter's own metrics: six cells have no room to spare
+        value.setIncludeFontPadding(false);
         Typo.numbers(value);
         LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-1, -2);
-        vp.setMargins(0, dp(4), 0, 0);
+        vp.setMargins(0, dp(3), 0, 0);
         box.addView(value, vp);
         TextView label = text(Typo.CAPTION, "sans-serif", HA_LABEL);
         label.setSingleLine(true);
@@ -2276,6 +2554,10 @@ public class MainActivity extends Activity {
     private void openHa() {
         if (haPanel == null || haOpen) return;
         haOpen = true;
+        // A panel that can be acted on is worth polling quickly: one change on a phone should show
+        // here before the viewer looks back up.
+        handler.removeCallbacks(haPoll);
+        handler.post(haPoll);
         stopNowRotation();
         hideContinue();
         haScrim.setVisibility(View.VISIBLE);
@@ -2291,7 +2573,19 @@ public class MainActivity extends Activity {
         haPanel.setAlpha(0f);
         haPanel.animate().translationX(0).alpha(1f)
                 .setInterpolator(HomeTheme.ease()).setDuration(HomeTheme.MS_REVEAL).withLayer().start();
-        haPanel.requestFocus();
+        // With actions on the sheet, start on the first one: the panel is a remote, and OK should
+        // do something. With no actions it keeps its old role, and OK closes it.
+        View first = firstActionView();
+        if (first != null) first.requestFocus();
+        else haPanel.requestFocus();
+    }
+
+    /** Puts back everything openHa() fades, with no animation: used when a pause closes the sheet. */
+    private void restoreHomeChrome() {
+        if (statusBlock != null) { statusBlock.animate().cancel(); statusBlock.setAlpha(1f); }
+        if (topActions != null) { topActions.animate().cancel(); topActions.setAlpha(1f); }
+        for (Deck d : decks()) if (d != null) { d.root.animate().cancel(); d.root.setAlpha(1f); }
+        if (dockPillRow != null) { dockPillRow.animate().cancel(); dockPillRow.setAlpha(1f); }
     }
 
     private void closeHa() {
@@ -2335,15 +2629,27 @@ public class MainActivity extends Activity {
 
     private void fetchHa() {
         final String url = getString(R.string.ha_json_url);
-        if (url.isEmpty()) return;
+        if (url.isEmpty() || haInFlight) return;
+        haInFlight = true;
+        final long seq = ++haRequestSeq;
         new Thread(() -> {
-            final String body = Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES);
-            if (body == null) return;
+            String body = null;
+            JSONObject parsed = null;
             try {
-                final JSONObject j = new JSONObject(body);
-                getSharedPreferences("launcher", MODE_PRIVATE).edit().putString("ha_json", body).apply();   // for the Home-key cover
-                runOnUiThread(() -> showHa(j));
+                body = Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES);
+                if (body != null) parsed = new JSONObject(body);
             } catch (Exception ignored) { }
+            final JSONObject j = parsed;
+            final String raw = body;
+            runOnUiThread(() -> {
+                haInFlight = false;
+                // A newer request, if one ever ran, wins; an old body never repaints the panel.
+                if (j == null || seq < haAppliedSeq) return;
+                haAppliedSeq = seq;
+                if (raw != null) getSharedPreferences("launcher", MODE_PRIVATE).edit()
+                        .putString("ha_json", raw).apply();   // for the Home-key cover
+                showHa(j);
+            });
         }).start();
     }
 
@@ -2529,40 +2835,48 @@ public class MainActivity extends Activity {
 
         applyStatus(j, ages);
 
-        haBig.setText(j.optString("temp", "--") + "\u00B0");
+        pulseIfChanged(haBig, j.optString("temp", "--") + "\u00B0");
         String cond = capitalise(j.optString("condition", ""));
         String feels = j.optString("feels", "");
         String condition = cond.isEmpty() ? "" : feels.isEmpty() ? cond : cond + " \u00B7 Feels " + feels + "\u00B0";
-        haSub.setText(condition);
-        haSub.setVisibility(condition.isEmpty() ? View.GONE : View.VISIBLE);
+        setLine(haSub, condition);
 
+        // The energy card carries solar, battery and house in one shape, with the day's curve.
         String solar = j.optString("solar", "");
-        setHaTile(0, solar.isEmpty() ? "" : Times.kw(solar) + " kW", solar, ages, HA_LABELS[0]);
         String battery = j.optString("battery", "");
-        // Whole hours, not "29 h 15 m": on the battery's own line the minutes pushed the line past
-        // the sheet's width, and the tile's label is the one place that has to stay free for
-        // "16m ago" when the inverter goes quiet.
-        String runway = Cards.runway(j.optString("battery_left", ""));
-        setHaTile(1, battery.isEmpty() ? "" : battery + "%", battery, ages, HA_LABELS[1]);
         String house = j.optString("house", "");
-        setHaTile(2, house.isEmpty() ? "" : Times.kw(house) + " kW", house, ages, HA_LABELS[2]);
+        String runway = Cards.runway(j.optString("battery_left", ""));
+        String todayKwh = j.optString("energy_today", "");
+        updateEnergy(j, solar, battery, house, todayKwh, runway, ages, now);
+
         String inside = j.optString("inside", "");
-        setHaTile(3, inside.isEmpty() ? "" : Times.kw(inside) + "\u00B0", inside, ages, HA_LABELS[3]);
+        setHaTile(0, inside.isEmpty() ? "" : Times.kw(inside) + "\u00B0", inside, ages, HA_LABELS[0]);
         String ac = j.optString("ac", "");
-        setHaTile(4, ac.isEmpty() ? "" : capitalise(ac), ac, ages, HA_LABELS[4]);
+        setHaTile(1, ac.isEmpty() ? "" : capitalise(ac), ac, ages, HA_LABELS[1]);
         // One word of value, one line of label: "Tomorrow" over "General bins", never a wrapped cell.
         String bins = j.optString("bins", "");
         String due = Cards.binsDay(bins);
         String kind = Cards.binsKind(bins);
-        setHaTile(5, due, due.isEmpty() ? "" : bins, ages,
+        setHaTile(2, due, due.isEmpty() ? "" : bins, ages,
                 kind.isEmpty() ? "Bins" : kind + " bins");
-        alertTile(5, !due.isEmpty());
+        alertTile(2, !due.isEmpty());
 
-        for (int r = 0; r < 2; r++) {   // an all-empty row is a gap, not a row
-            boolean any = false;
-            for (int c = 0; c < 3; c++) any |= haTileBox[r * 3 + c].getVisibility() == View.VISIBLE;
-            haTileRows[r].setVisibility(any ? View.VISIBLE : View.GONE);
+        boolean anyTile = false;
+        for (int c = 0; c < 3; c++) anyTile |= haTileBox[c].getVisibility() == View.VISIBLE;
+        haTileRow.setVisibility(anyTile ? View.VISIBLE : View.GONE);
+
+        // The bins due tonight become one amber pill beside the greeting, instead of both a pill
+        // and a line. Any other one-off alert from the snapshot uses the same pill.
+        boolean binsTonight = "Tonight".equalsIgnoreCase(due) || "Today".equalsIgnoreCase(due);
+        String alert = j.optString("alert", "").trim();
+        if (alert.isEmpty() && binsTonight) {
+            // Short enough for the greeting row: the sheet's tile already names the bin kind.
+            alert = "Bins " + due.toLowerCase(Locale.US);
         }
+        setAlert(alert);
+        if (binsTonight) setStatusLine(statusBinsRow, statusBins, "", HomeTheme.ACCENT, 1f);
+
+        renderActions(j);
 
         // Outside, from the same weather entity the hero reads: wind, humidity, then the sun.
         String weather = Cards.weatherLine(j.optString("wind", ""), j.optString("wind_unit", ""),
@@ -2582,14 +2896,6 @@ public class MainActivity extends Activity {
         String sun = Cards.sunLine(riseAt, setAt, is24, java.time.ZoneId.systemDefault());
         haSunRow.setVisibility(sun.isEmpty() ? View.GONE : View.VISIBLE);
         haSun.setText(sun);
-
-        // The day's solar and how long the battery can carry the house: the two numbers a solar
-        // house plans around, in one line that fits.
-        String todayKwh = j.optString("energy_today", "");
-        String solarToday = Cards.solarLine(todayKwh, runway);
-        haSolarRow.setVisibility(solarToday.isEmpty() ? View.GONE : View.VISIBLE);
-        haSolarIcon.setImageResource(todayKwh.isEmpty() ? R.drawable.ic_battery : R.drawable.ic_solar);
-        haSolar.setText(solarToday);
 
         String rainRaw = j.optString("rain", "");
         String rain = Cards.rainLine(rainRaw);
@@ -2617,6 +2923,381 @@ public class MainActivity extends Activity {
         haPeople.setText(people);
     }
 
+    /**
+     * The one wide energy card. Solar is the headline while the snapshot has it, then the battery,
+     * then the house. Two short lines below carry the other live values, the day's total and the
+     * runway; a separate strip under them draws the last day of solar readings, from the snapshot's
+     * optional {@code spark} or the TV's own samples.
+     */
+    private void updateEnergy(JSONObject j, String solar, String battery, String house,
+                              String todayKwh, String runway, JSONObject ages, long now) {
+        String label = null, value = null;
+        boolean stale = false;
+        if (!solar.isEmpty()) {
+            label = "Solar";
+            value = Times.kw(solar) + " kW";
+            stale = Times.stale(age(ages, "solar"));
+        } else if (!battery.isEmpty()) {
+            label = "Battery";
+            value = battery + "%";
+            stale = Times.stale(age(ages, "battery"));
+        } else if (!house.isEmpty()) {
+            label = "Home";
+            value = Times.kw(house) + " kW";
+            stale = Times.stale(age(ages, "house"));
+        } else if (!todayKwh.isEmpty()) {
+            label = "Solar today";
+            value = Times.kw(todayKwh) + " kWh";
+        }
+        haEnergyCard.setVisibility(label == null ? View.GONE : View.VISIBLE);
+        if (label == null) return;
+
+        haEnergyLabel.setText(label);
+        if (stale) {
+            haEnergyLabel.setAlpha(HomeTheme.STALE);
+            haEnergyValue.setAlpha(HomeTheme.STALE);
+            haEnergyValue.setText(value);
+        } else {
+            haEnergyLabel.setAlpha(1f);
+            haEnergyValue.setAlpha(1f);
+            pulseIfChanged(haEnergyValue, value);
+        }
+
+        final String low = label.toLowerCase(Locale.US);
+        // Two deliberate lines: the day's total and the battery above, the house and the runway
+        // below. The total used to sit beside the 26sp headline and touched it at 81 kWh.
+        String todayTxt = "solar today".equals(low) || todayKwh.isEmpty() ? ""
+                : Times.kw(todayKwh) + " kWh today";
+        String batteryTxt = "battery".equals(low) || battery.isEmpty() ? ""
+                : "Battery " + battery + "%";
+        String houseTxt = "home".equals(low) || house.isEmpty() ? ""
+                : "Home " + Times.kw(house) + " kW";
+        String live = joinDot(todayTxt, batteryTxt);
+        String left = joinDot(houseTxt, runway.isEmpty() ? "" : runway + " left");
+        String sub = live + (live.isEmpty() || left.isEmpty() ? "" : "\n") + left;
+        haEnergySub.setText(sub);
+        haEnergySub.setVisibility(sub.isEmpty() ? View.GONE : View.VISIBLE);
+        haSpark.setValues(sparkValues(j, now));
+    }
+
+    /** A value that changed under a 3-second poll gets a soft pulse; identical text does nothing. */
+    private void pulseIfChanged(TextView t, String s) {
+        if (s == null) s = "";
+        if (s.contentEquals(t.getText())) return;
+        t.setText(s);
+        if (!motion()) return;
+        t.animate().cancel();
+        t.setAlpha(0.45f);
+        t.animate().alpha(1f).setDuration(220).start();
+    }
+
+    /** One amber pill in the greeting row: bins tonight, the washing, a door, anything urgent. */
+    private void setAlert(String text) {
+        boolean show = text != null && !text.isEmpty();
+        // The "Details" hint is invisible at rest but still measures; hiding it gives the greeting
+        // its full width back while the amber pill sits beside it.
+        if (statusHint != null) {
+            statusHint.setVisibility(show ? View.GONE : View.VISIBLE);
+            if (show) statusHint.setAlpha(0f);
+        }
+        if (!show) {
+            alertChip.setVisibility(View.GONE);
+            return;
+        }
+        boolean changed = !text.contentEquals(alertChip.getText());
+        alertChip.setText(text);
+        int icon = text.toLowerCase(Locale.US).contains("bin") ? R.drawable.ic_bins : R.drawable.ic_bell;
+        Drawable d = getDrawable(icon).mutate();
+        d.setBounds(0, 0, dp(15), dp(15));
+        alertChip.setCompoundDrawables(d, null, null, null);
+        alertChip.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(HA_ALERT));
+        alertChip.setCompoundDrawablePadding(dp(6));
+        alertChip.setVisibility(View.VISIBLE);
+        if (changed && motion()) {
+            alertChip.animate().cancel();
+            alertChip.setScaleX(1.06f);
+            alertChip.setScaleY(1.06f);
+            alertChip.animate().scaleX(1f).scaleY(1f)
+                    .setInterpolator(HomeTheme.settle()).setDuration(HomeTheme.MS_FOCUS + 80).start();
+        }
+    }
+
+    private static String joinDot(String... parts) {
+        StringBuilder out = new StringBuilder();
+        for (String p : parts) {
+            if (p == null || p.isEmpty()) continue;
+            if (out.length() > 0) out.append(" \u00B7 ");
+            out.append(p);
+        }
+        return out.toString();
+    }
+
+    /**
+     * Builds the action strip from the snapshot's optional {@code actions} array, plus the PS5
+     * webhook when the profile sets one. The list only rebuilds when its content changes, so a
+     * focused chip survives the 3-second polls.
+     */
+    private void renderActions(JSONObject j) {
+        if (haActions == null) return;
+        List<FeedAction> list = new ArrayList<>();
+        String actionUrl = getString(R.string.ha_action_url).trim();
+        org.json.JSONArray arr = j.optJSONArray("actions");
+        if (arr != null && !actionUrl.isEmpty()) {
+            for (int i = 0; i < arr.length() && list.size() < 4; i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", "").trim();
+                if (id.isEmpty()) continue;
+                FeedAction a = new FeedAction();
+                a.id = id;
+                a.label = o.optString("label", id);
+                a.sub = o.optString("sub", "");
+                a.icon = actionIcon(o.optString("icon", ""));
+                // A template in HA can land as a real boolean or as the word "True"; both mean on.
+                a.active = o.optBoolean("active", false)
+                        || "true".equalsIgnoreCase(o.optString("active", ""));
+                a.url = actionUrl;
+                list.add(a);
+            }
+        }
+        String ps5 = getString(R.string.ps5_url).trim();
+        if (!ps5.isEmpty() && list.size() < 4) {
+            boolean seen = false;
+            for (FeedAction a : list) seen |= "ps5".equals(a.id);
+            if (!seen) {
+                FeedAction a = new FeedAction();
+                a.id = "ps5";
+                a.label = "PS5";
+                a.sub = "Wake";
+                a.icon = R.drawable.ic_gamepad;
+                a.url = ps5;
+                list.add(a);
+            }
+        }
+
+        StringBuilder sig = new StringBuilder();
+        for (FeedAction a : list) sig.append(a.id).append('|').append(a.label).append('|')
+                .append(a.icon).append('|').append(a.active).append(';');
+        if (sig.toString().equals(haActionsSig)) return;
+        haActionsSig = sig.toString();
+
+        String focusedId = null;
+        View f = getCurrentFocus();
+        if (f != null && f.getTag() instanceof FeedAction) focusedId = ((FeedAction) f.getTag()).id;
+        haActions.removeAllViews();
+        if (list.isEmpty()) {
+            haActions.setVisibility(View.GONE);
+            if (haOpen && focusedId != null) haPanel.requestFocus();
+            return;
+        }
+        haActions.setVisibility(View.VISIBLE);
+        // Two columns: four labels fit at 18sp without the ellipsis a single row needed.
+        List<View> chips = new ArrayList<>();
+        for (int i = 0; i < list.size(); i += 2) {
+            LinearLayout actionRow = new LinearLayout(this);
+            actionRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int k = i; k < Math.min(i + 2, list.size()); k++) {
+                FeedAction a = list.get(k);
+                View chip = actionChip(a);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+                if (k > i) lp.leftMargin = dp(8);
+                actionRow.addView(chip, lp);
+                chips.add(chip);
+            }
+            // A lone chip keeps its half of the grid; without the spacer it would stretch into a
+            // full-width bar, which reads as a banner rather than a button.
+            if (Math.min(i + 2, list.size()) - i == 1) {
+                actionRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+            }
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            if (i + 2 < list.size()) rlp.bottomMargin = dp(6);
+            haActions.addView(actionRow, rlp);
+        }
+        // Focus stays inside the grid: left/right inside a row, up/down between rows, edges hold.
+        int n = chips.size();
+        for (int i = 0; i < n; i++) {
+            View v = chips.get(i);
+            int rowStart = (i / 2) * 2, rowEnd = Math.min(rowStart + 1, n - 1);
+            v.setNextFocusLeftId(chips.get(i % 2 == 0 ? i : rowStart).getId());
+            v.setNextFocusRightId(chips.get(i % 2 == 0 ? rowEnd : i).getId());
+            v.setNextFocusUpId(chips.get(i >= 2 ? i - 2 : i).getId());
+            v.setNextFocusDownId(chips.get(i + 2 < n ? i + 2 : i).getId());
+        }
+        if (haOpen && focusedId != null) {
+            View again = findActionView(focusedId);
+            if (again != null) again.requestFocus();
+        }
+    }
+
+    private View firstActionView() {
+        if (haActions == null) return null;
+        for (int r = 0; r < haActions.getChildCount(); r++) {
+            View child = haActions.getChildAt(r);
+            if (child instanceof ViewGroup && ((ViewGroup) child).getChildCount() > 0)
+                return ((ViewGroup) child).getChildAt(0);
+        }
+        return null;
+    }
+
+    private View findActionView(String id) {
+        if (haActions == null) return null;
+        for (int r = 0; r < haActions.getChildCount(); r++) {
+            View child = haActions.getChildAt(r);
+            if (!(child instanceof ViewGroup)) continue;
+            ViewGroup row = (ViewGroup) child;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                View v = row.getChildAt(i);
+                if (v.getTag() instanceof FeedAction && id.equals(((FeedAction) v.getTag()).id)) return v;
+            }
+        }
+        return null;
+    }
+
+    private int actionIcon(String name) {
+        switch (name.toLowerCase(Locale.US)) {
+            case "light": case "lights": case "bulb": return R.drawable.ic_light;
+            case "ac": case "climate": case "air": return R.drawable.ic_ac;
+            case "garage": case "door": case "gate": return R.drawable.ic_garage;
+            case "scene": case "movie": case "star": return R.drawable.ic_scene;
+            case "lock": case "security": return R.drawable.ic_settings;
+            case "power": case "plug": return R.drawable.ic_power;
+            case "ps5": case "game": case "gamepad": return R.drawable.ic_gamepad;
+            default: return R.drawable.ic_power;
+        }
+    }
+
+    /** One pressable glass chip: icon over its name, with an amber edge while the thing is on. */
+    private View actionChip(final FeedAction a) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setGravity(Gravity.CENTER);
+        b.setFocusable(true);
+        b.setClickable(true);
+        b.setId(View.generateViewId());
+        b.setPadding(dp(4), dp(5), dp(4), dp(4));
+        b.setTag(a);
+        final int on = a.active ? 0x33FFC857 : 0x1FFFFFFF;
+        final int edge = a.active ? 0x80FFC857 : 0x2EFFFFFF;
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(on);
+        bg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), edge);
+        b.setBackground(bg);
+
+        final ImageView icon = new ImageView(this);
+        icon.setImageResource(a.icon);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(a.active ? HA_ALERT : 0xF2FFFFFF));
+        b.addView(icon, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        final TextView label = text(18, "sans-serif-medium", a.active ? HA_ALERT : 0xF2FFFFFF);
+        label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setGravity(Gravity.CENTER);
+        label.setIncludeFontPadding(false);
+        label.setText(a.label);
+        b.addView(label, llp(-1, -2, 0, dp(2), 0, 0));
+        b.setContentDescription(a.sub.isEmpty() ? a.label : a.label + ", " + a.sub);
+
+        b.setOnClickListener(v -> sendAction(a, b));
+        b.setOnFocusChangeListener((v, has) -> {
+            bg.setColor(has ? 0xF2FFFFFF : on);
+            bg.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)),
+                    has ? 0xFFFFFFFF : edge);
+            int ink = has ? 0xFF111114 : (a.active ? HA_ALERT : 0xF2FFFFFF);
+            label.setTextColor(ink);
+            icon.setImageTintList(android.content.res.ColorStateList.valueOf(ink));
+            v.animate().scaleX(has ? 1.04f : 1f).scaleY(has ? 1.04f : 1f)
+                    .setInterpolator(has ? HomeTheme.settle() : HomeTheme.ease())
+                    .setDuration(HomeTheme.MS_FOCUS).start();
+        });
+        return b;
+    }
+
+    /** POST the action id to the HA webhook. The body carries it, so a webhook trigger can read
+     *  {@code trigger.json.id} without parsing a query string. */
+    private void sendAction(FeedAction a, View chip) {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastActionAt < 1200) return;   // a held OK is one action, not a burst
+        lastActionAt = now;
+        chip.animate().cancel();
+        chip.setAlpha(0.55f);
+        chip.animate().alpha(1f).setDuration(260).start();
+        final String body = "{\"id\":\"" + a.id.replace("\\", "").replace("\"", "") + "\"}";
+        new Thread(() -> {
+            final boolean ok = Net.postJson(a.url, body);
+            runOnUiThread(() -> {
+                if (!ok) android.widget.Toast.makeText(this, "Could not reach Home Assistant",
+                        android.widget.Toast.LENGTH_SHORT).show();
+                handler.postDelayed(this::fetchHa, ok ? 900 : 2500);
+            });
+        }).start();
+    }
+
+    /** The snapshot's own spark array if it has one, otherwise the TV's last day of samples. */
+    private float[] sparkValues(JSONObject j, long now) {
+        org.json.JSONArray a = j.optJSONArray("spark");
+        if (a != null && a.length() >= 2) {
+            int n = Math.min(a.length(), 96);
+            List<Float> vals = new ArrayList<>(n);
+            for (int i = a.length() - n; i < a.length(); i++) {
+                double v = a.optDouble(i, Double.NaN);
+                if (!Double.isNaN(v)) vals.add((float) Math.max(0, v));
+            }
+            if (vals.size() >= 2) {
+                float[] out = new float[vals.size()];
+                for (int i = 0; i < out.length; i++) out[i] = vals.get(i);
+                return out;
+            }
+        }
+        String solar = j.optString("solar", "");
+        if (!solar.isEmpty()) recordSolar(number(solar, 0), now);
+        return solarHistory();
+    }
+
+    /** One solar sample a minute, kept for a rolling day: 1440 points, about a day of shape. */
+    private void recordSolar(double value, long now) {
+        SharedPreferences p = getSharedPreferences("launcher", MODE_PRIVATE);
+        String raw = p.getString(HA_HIST, "");
+        StringBuilder out = new StringBuilder();
+        long last = 0;
+        if (raw != null) {
+            for (String part : raw.split(";")) {
+                int cut = part.indexOf(':');
+                if (cut <= 0) continue;
+                try {
+                    long t = Long.parseLong(part.substring(0, cut));
+                    float v = Float.parseFloat(part.substring(cut + 1));
+                    if (now - t > 86400) continue;
+                    if (out.length() > 0) out.append(';');
+                    out.append(t).append(':').append(v);
+                    last = t;
+                } catch (RuntimeException ignored) { }
+            }
+        }
+        if (last == 0 || now - last >= 60) {
+            if (out.length() > 0) out.append(';');
+            out.append(now).append(':').append((float) Math.max(0, value));
+            p.edit().putString(HA_HIST, out.toString()).apply();
+        }
+    }
+
+    private float[] solarHistory() {
+        String raw = getSharedPreferences("launcher", MODE_PRIVATE).getString(HA_HIST, "");
+        if (raw == null || raw.isEmpty()) return null;
+        List<Float> vals = new ArrayList<>();
+        for (String part : raw.split(";")) {
+            int cut = part.indexOf(':');
+            if (cut <= 0) continue;
+            try {
+                vals.add(Float.parseFloat(part.substring(cut + 1)));
+            } catch (RuntimeException ignored) { }
+        }
+        if (vals.size() < 2) return null;
+        int from = Math.max(0, vals.size() - 360);   // the last six hours at one a minute
+        float[] out = new float[vals.size() - from];
+        for (int i = 0; i < out.length; i++) out[i] = vals.get(from + i);
+        return out;
+    }
+
     // ---------------------------------------------------------------- apps
 
     private void buildApps() {
@@ -2628,20 +3309,18 @@ public class MainActivity extends Activity {
         for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
             ActivityInfo ai = ri.activityInfo;
             if (hidden.contains(ai.packageName) || userHidden().contains(ai.packageName) || byPkg.containsKey(ai.packageName)) continue;
-            App a = new App();
-            a.pkg = ai.packageName;
-            a.label = String.valueOf(ri.loadLabel(pm));
-            // TiviMate's own name says nothing about what it is for. On the couch it is where
-            // live TV lives; the package is a setting, so a reinstall keeps the plain name.
-            if (!liveTvPkg.isEmpty() && a.pkg.equals(liveTvPkg)) a.label = "Live TV";
-            a.component = new ComponentName(ai.packageName, ai.name);
-            Drawable banner = ai.loadBanner(pm);
-            if (banner == null) banner = ai.applicationInfo.loadBanner(pm);
-            a.icon = ri.loadIcon(pm);
-            a.isBanner = banner != null;
-            a.art = banner != null ? banner : a.icon;
-            a.color = sampleColor(a.pkg, a.art);
-            byPkg.put(a.pkg, a);
+            byPkg.put(ai.packageName, appFrom(ri, pm));
+        }
+        // The Appstore and a few other Fire TV apps declare only a phone LAUNCHER activity, so the
+        // leanback query above never sees them. Add each configured one through its own launcher.
+        for (String p : launcherOnlyApps) {
+            if (p.isEmpty() || hidden.contains(p) || userHidden().contains(p) || byPkg.containsKey(p)) continue;
+            List<ResolveInfo> found = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER).setPackage(p), 0);
+            // Installed is enough: a build that exposes the Appstore only through its store screen
+            // still gets a tile, and openApp() knows the ways in.
+            App a = found.isEmpty() ? appFromPackage(p, pm) : appFrom(found.get(0), pm);
+            if (a != null) byPkg.put(p, a);
         }
 
         List<App> dock = new ArrayList<>();
@@ -2700,11 +3379,108 @@ public class MainActivity extends Activity {
         appsLabel.setVisibility(rest.isEmpty() ? View.GONE : View.VISIBLE);
         wireFocus();
 
-        View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
-        // A rebuilt view is never the right place to land: the first focusable view gains focus
-        // during layout, which used to pin the cursor above the dock on every cold start.
-        if (last == null || last.getParent() == null) last = null;
+        // A rebuilt app view is never the right place to land; a chip, a card or the block still is
+        // after the viewer has moved there. Otherwise put the cursor back on the app it was on,
+        // found by package (ids do not survive a rebuild): the one just moved, or the one that had
+        // it. A cold start has no choice yet: the framework focuses the backdrop or the clock first,
+        // and keeping that is why Home used to open on the clock after the dock was built.
+        View last = getCurrentFocus();
+        if (!userNavigated) last = null;
+        if (last != null && last.getTag() instanceof App) last = null;
+        if (last == null && pendingFocusPkg != null) last = appTile(pendingFocusPkg);
+        if (last == null && focusPkg != null) last = appTile(focusPkg);
+        if (last == null) {
+            View saved = appTile(getSharedPreferences("launcher", MODE_PRIVATE).getString("focus_pkg", null));
+            if (saved != null && dockCards.contains(saved)) last = saved;
+        }
+        pendingFocusPkg = null;
         focusNow(last != null ? last : (dockCards.isEmpty() ? null : dockCards.get(0)));
+    }
+
+    /** One app tile's data from a resolved launcher activity. */
+    private App appFrom(ResolveInfo ri, PackageManager pm) {
+        ActivityInfo ai = ri.activityInfo;
+        long updated = updatedAt(pm, ai.packageName);
+        App cached = appCache.get(ai.packageName);
+        if (cached != null && cached.updated == updated && cached.component != null
+                && cached.component.getClassName().equals(ai.name)) return cached;
+        App a = new App();
+        a.pkg = ai.packageName;
+        a.label = String.valueOf(ri.loadLabel(pm));
+        // TiviMate's own name says nothing about what it is for. On the couch it is where
+        // live TV lives; the package is a setting, so a reinstall keeps the plain name.
+        if (!liveTvPkg.isEmpty() && a.pkg.equals(liveTvPkg)) a.label = "Live TV";
+        a.component = new ComponentName(ai.packageName, ai.name);
+        Drawable banner = ai.loadBanner(pm);
+        if (banner == null) banner = ai.applicationInfo.loadBanner(pm);
+        a.icon = ri.loadIcon(pm);
+        // A banner that is one flat colour is not artwork: Fire TV Troubleshooting ships a
+        // solid orange rectangle, which read as a blank orange tile. Treat it as no banner, so
+        // the app's own icon and the neutral plate show instead.
+        a.isBanner = banner != null && !flatBanner(banner);
+        a.art = a.isBanner ? banner : a.icon;
+        a.color = sampleColor(a.pkg, a.art);
+        a.updated = updated;
+        appCache.put(a.pkg, a);
+        return a;
+    }
+
+    /** When the package was last replaced: the cache key for its tile and its decoded art. */
+    private static long updatedAt(PackageManager pm, String pkg) {
+        try {
+            return pm.getPackageInfo(pkg, 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
+    /** A tile for a launcher-only package that exposes no LAUNCHER activity at all. */
+    private App appFromPackage(String pkg, PackageManager pm) {
+        try {
+            android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            long updated = updatedAt(pm, pkg);
+            App cached = appCache.get(pkg);
+            if (cached != null && cached.updated == updated && cached.component == null) return cached;
+            App a = new App();
+            a.pkg = pkg;
+            a.label = String.valueOf(pm.getApplicationLabel(ai));
+            a.icon = ai.loadIcon(pm);
+            Drawable banner = ai.loadBanner(pm);
+            a.isBanner = banner != null && !flatBanner(banner);
+            a.art = a.isBanner ? banner : a.icon;
+            a.color = sampleColor(pkg, a.art);
+            a.updated = updated;
+            appCache.put(pkg, a);
+            return a;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    private static final String APPSTORE = "com.amazon.venezia";
+    /** The store's real home. On Fire OS 8 its launcher entry opens Amazon's apps grid instead. */
+    private static final String APPSTORE_HOME = "com.amazon.venezia.ade.ADEHomeActivity";
+    /** Amazon's documented store link, for a build that renamed or hid that screen. */
+    private static final String APPSTORE_LINK = "amzn://apps/android";
+
+    /**
+     * Opens a tile's app. A normal app opens through the activity the leanback query found. The
+     * Appstore is not normal: it has no leanback entry, and on Fire OS 8 its phone launcher entry
+     * starts Amazon's home with its apps grid - a window this launcher covers at once, so the tile
+     * would look dead. The store's own home is tried first, then Amazon's store link, then its
+     * launch intent, then the entry the query found.
+     */
+    private boolean openApp(App app) {
+        if (APPSTORE.equals(app.pkg)) {
+            if (launch(new Intent().setComponent(new ComponentName(app.pkg, APPSTORE_HOME)))) return true;
+            if (launch(new Intent(Intent.ACTION_VIEW, Uri.parse(APPSTORE_LINK)).setPackage(app.pkg))) return true;
+            if (openPackage(app.pkg)) return true;
+        }
+        if (app.component == null) return openPackage(app.pkg);
+        return launch(new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                .setComponent(app.component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
     }
 
     /** A 16:9 card with the app's banner; the name shows under it while focused. Grid only now:
@@ -2736,7 +3512,9 @@ public class MainActivity extends Activity {
         label.setText(app.label);
         label.setSingleLine(true);
         label.setGravity(Gravity.CENTER);
-        label.setAlpha(0f);
+        // The name stays under every tile, quiet at rest and bright under the cursor. The grid
+        // used to be icon-only, so telling two similar apps apart took a press per tile.
+        label.setAlpha(0.7f);
         box.addView(label, llp(-1, -2, 0, dp(10), 0, 0));
 
         card.setLongClickable(true);
@@ -2745,10 +3523,7 @@ public class MainActivity extends Activity {
             pressDip(v, HomeTheme.DOCK_FOCUS_SCALE);
             getSharedPreferences("launches", MODE_PRIVATE).edit().putLong(app.pkg, System.currentTimeMillis()).apply();
             zoomOpen(v, app);
-            boolean opened = launch(new Intent(Intent.ACTION_MAIN)
-                    .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-                    .setComponent(app.component)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            boolean opened = openApp(app);
             if (!opened) { pressUndo(v, HomeTheme.DOCK_FOCUS_SCALE); clearVeil(true); }
         });
         card.setOnFocusChangeListener((v, has) -> {
@@ -2761,10 +3536,10 @@ public class MainActivity extends Activity {
                 sheen.animate().cancel();
                 sheen.setAlpha(0f);
             }
-            label.animate().alpha(has ? 1f : 0f).translationY(has ? dp(4) : 0).setDuration(HomeTheme.MS_FOCUS).start();
+            label.animate().alpha(has ? 1f : 0.7f).setDuration(HomeTheme.MS_FOCUS).start();
             if (!has) return;
             lastFocusedId = v.getId();
-            dimBackdrop(true);
+            focusPkg = app.pkg;
             scrollToRow(box);
         });
 
@@ -2773,9 +3548,10 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Explicit D-pad targets: one row per press, and nothing wraps. Down from the pill opens the
-     * hidden resume row instead of moving the cursor (see dispatchKeyEvent), so the dock's own
-     * down target only matters once that row is open.
+     * Explicit D-pad targets: one row per press. The dock's ends wrap: left from the first tile
+     * lands on the All apps plate, and right from it lands back on the first tile. Down from the
+     * pill opens the hidden resume row instead of moving the cursor (see dispatchKeyEvent), so the
+     * dock's own down target only matters once that row is open.
      */
     private void wireFocus() {
         int d = dockCards.size(), g = gridCards.size(), c = cwCards.size();
@@ -2842,7 +3618,9 @@ public class MainActivity extends Activity {
                     : cardId != View.NO_ID ? cardId
                     : statusBlock == null ? firstId : statusBlock.getId();
             card.setNextFocusUpId(up);
-            card.setNextFocusLeftId(i == 0 ? card.getId() : dockCards.get(i - 1).getId());
+            card.setNextFocusLeftId(i == 0
+                    ? (dockAppsSlot != null ? dockAppsSlot.getId() : card.getId())
+                    : dockCards.get(i - 1).getId());
             card.setNextFocusRightId(i < d - 1 ? dockCards.get(i + 1).getId()
                     : dockAppsSlot != null ? dockAppsSlot.getId() : card.getId());
             card.setNextFocusDownId(c > 0 && cwOpen
@@ -2852,7 +3630,7 @@ public class MainActivity extends Activity {
         if (dockAppsSlot != null) {
             int id = dockAppsSlot.getId();
             dockAppsSlot.setNextFocusLeftId(d > 0 ? dockCards.get(d - 1).getId() : id);
-            dockAppsSlot.setNextFocusRightId(id);
+            dockAppsSlot.setNextFocusRightId(d > 0 ? dockCards.get(0).getId() : id);
             dockAppsSlot.setNextFocusUpId(hasPlex ? plexDeck.root.getId()
                     : cardId != View.NO_ID ? cardId : statusBlock == null ? id : statusBlock.getId());
             dockAppsSlot.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(cols - 1, g - 1)).getId() : id);
@@ -2874,8 +3652,11 @@ public class MainActivity extends Activity {
                     : gridCards.get(j - cols).getId());
             card.setNextFocusDownId(j + cols < g ? gridCards.get(j + cols).getId()
                     : r < lastRow ? gridCards.get(g - 1).getId() : card.getId());
-            card.setNextFocusLeftId(col == 0 ? card.getId() : gridCards.get(j - 1).getId());
-            card.setNextFocusRightId(col == cols - 1 || j == g - 1 ? card.getId() : gridCards.get(j + 1).getId());
+            // Each grid row loops: left from its first tile lands on its last, and right from
+            // the last lands on the first. A short last row wraps within its own tiles.
+            int rowStart = r * cols, rowEnd = Math.min(rowStart + cols - 1, g - 1);
+            card.setNextFocusLeftId(col == 0 ? gridCards.get(rowEnd).getId() : gridCards.get(j - 1).getId());
+            card.setNextFocusRightId(j == rowEnd ? gridCards.get(rowStart).getId() : gridCards.get(j + 1).getId());
         }
     }
 
@@ -2884,14 +3665,39 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Cold start lands on the first app. The backdrop is the first focusable view in the tree, so a
-     * cold start can hand it the cursor - and then the first OK opens a live channel instead of the
-     * app under the viewer's eye. Only runs while they have pressed nothing themselves.
+     * Cold start lands on the app the viewer left off on, or the first dock tile. The backdrop is
+     * the first focusable view in the tree, so a cold start can hand it the cursor - and then the
+     * first OK opens a live channel instead of the app under the viewer's eye. Only runs while
+     * they have pressed nothing themselves.
      */
+    /** The app the cursor belongs on after Home or a cold start: the one it was on, a saved dock
+     *  app, or the first dock tile. A grid app is not restored: Home opens on the clock and the
+     *  dock, not on a scrolled app list. */
+    private View homeFocusTarget() {
+        View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
+        if (last == null || last.getParent() == null) last = appTile(focusPkg);
+        if (last == null) {
+            View saved = appTile(getSharedPreferences("launcher", MODE_PRIVATE).getString("focus_pkg", null));
+            if (saved != null && dockCards.contains(saved)) last = saved;
+        }
+        if (last == null && !dockCards.isEmpty()) last = dockCards.get(0);
+        return last;
+    }
+
     private void settleFirstFocus() {
         if (userNavigated || dockCards.isEmpty()) return;
-        if (dockCards.contains(getCurrentFocus())) return;
+        View now = getCurrentFocus();
+        if (now != null && now.getTag() instanceof App) return;   // the restored app tile
+        if (dockCards.contains(now)) return;
         dockCards.get(0).requestFocus();
+    }
+
+    /** The tile of a package, dock first, or null when it is hidden or gone. */
+    private View appTile(String pkg) {
+        if (pkg == null) return null;
+        for (View c : dockCards) if (((App) c.getTag()).pkg.equals(pkg)) return c;
+        for (View c : gridCards) if (((App) c.getTag()).pkg.equals(pkg)) return c;
+        return null;
     }
 
     private void scrollToRow(View tileBox) {
@@ -3264,6 +4070,7 @@ public class MainActivity extends Activity {
 
     private void setNet(String label) {
         netLabel = label;
+        if (settingsNetSub != null) settingsNetSub.setText(label);
         if (netChip == null) return;
         int icon = isEthernet() ? R.drawable.ic_ethernet : R.drawable.ic_wifi;
         netChip.setTag(icon);
@@ -3294,6 +4101,8 @@ public class MainActivity extends Activity {
 
     /** The apps grid sits over the busiest part of the photo; browsing it deserves a floor. */
     private void dimBackdrop(boolean dim) {
+        if (dim == shaded) return;
+        shaded = dim;
         gridShade.animate().alpha(dim ? 1f : 0f).setDuration(HomeTheme.MS_REVEAL).start();
     }
 
@@ -3658,6 +4467,44 @@ public class MainActivity extends Activity {
         return motionFull && ValueAnimator.areAnimatorsEnabled();
     }
 
+    /**
+     * True when a banner has no artwork in it: one flat colour, a smooth gradient, or mostly
+     * transparent. A whole-picture range is not enough to tell - Fire TV Troubleshooting's
+     * banner is an orange gradient, which has range but nothing to look at. Local contrast is
+     * the test: a logo or a wordmark has many sharp neighbour steps, a gradient has none.
+     */
+    private static boolean flatBanner(Drawable d) {
+        try {
+            final int w = 32, h = 18;
+            Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bm);
+            d.setBounds(0, 0, w, h);
+            d.draw(c);
+            int opaque = 0;
+            int[] luma = new int[w * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int p = bm.getPixel(x, y);
+                luma[y * w + x] = Color.alpha(p) < 200 ? -1
+                        : (299 * Color.red(p) + 587 * Color.green(p) + 114 * Color.blue(p)) / 1000;
+                if (luma[y * w + x] >= 0) opaque++;
+            }
+            bm.recycle();
+            if (opaque < w * h * 0.6f) return true;
+            int edges = 0;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int a = luma[y * w + x];
+                if (a < 0) continue;
+                if (x + 1 < w && luma[y * w + x + 1] >= 0
+                        && Math.abs(a - luma[y * w + x + 1]) > 24) edges++;
+                if (y + 1 < h && luma[(y + 1) * w + x] >= 0
+                        && Math.abs(a - luma[(y + 1) * w + x]) > 24) edges++;
+            }
+            return edges < 10;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** Average the banner's vivid pixels, then push saturation so the glow reads as a colour. */
     private static float averageLuma(Drawable d) {
         try {
@@ -3906,6 +4753,16 @@ public class MainActivity extends Activity {
                 if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
                 return true;
             }
+            // The dock's ends wrap even if focus search ignores the explicit ids.
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT && !dockCards.isEmpty()
+                    && now == dockCards.get(0) && dockAppsSlot != null) {
+                dockAppsSlot.requestFocus();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_RIGHT && now == dockAppsSlot && !dockCards.isEmpty()) {
+                dockCards.get(0).requestFocus();
+                return true;
+            }
             // Up from the pill lands on the card directly above it, not in the status block.
             if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP && dockCards.contains(now)) {
                 int i = dockCards.indexOf(now);
@@ -4007,4 +4864,6 @@ public class MainActivity extends Activity {
         HomeScrollView(Context c) { super(c); }
         @Override protected int computeScrollDeltaToGetChildRectOnScreen(android.graphics.Rect r) { return 0; }
     }
+
+
 }

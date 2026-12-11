@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -67,6 +68,31 @@ final class Net {
             return BitmapFactory.decodeByteArray(data, 0, data.length, o);
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /** POST a small JSON body. True on any 2xx; a webhook's reply is not read. */
+    static boolean postJson(String url, String body) {
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL(url);
+            String scheme = u.getProtocol();
+            if (!"http".equals(scheme) && !"https".equals(scheme)) return false;
+            c = (HttpURLConnection) u.openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(4000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            byte[] b = body.getBytes("UTF-8");
+            c.setFixedLengthStreamingMode(b.length);
+            try (OutputStream os = c.getOutputStream()) { os.write(b); }
+            int code = c.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
         }
     }
 

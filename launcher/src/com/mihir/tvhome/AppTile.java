@@ -15,7 +15,6 @@ import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
-import android.widget.TextView;
 
 /**
  * The painted part of an app tile: background, art, the glow behind a bare icon and the hairline
@@ -30,10 +29,13 @@ final class AppTile {
         GradientDrawable bg = new GradientDrawable();
         if (app.isBanner) {
             bg.setColor(0xFF1C1C1E);
-        } else {   // no banner art (sideloaded apps such as TiviMate): colour gradient with a soft highlight
+        } else {   // no banner art (sideloaded apps such as TiviMate): a dark plate, not a colour field
+            // The app's own colour used to wash the whole 16:9 plate, and a saturated icon (an
+            // orange or a red one) turned the tile into a blank coloured card with a small mark
+            // in the middle. The plate stays neutral; the colour lives in the glow behind the
+            // icon, so the app still has its identity without owning the whole rectangle.
             bg.setOrientation(GradientDrawable.Orientation.TL_BR);
-            bg.setColors(new int[]{HomeTheme.darken(app.color, 0.85f),
-                    HomeTheme.darken(app.color, 0.4f), HomeTheme.darken(app.color, 0.22f)});
+            bg.setColors(new int[]{0xFF26262B, 0xFF18181C, 0xFF101013});
         }
         bg.setCornerRadius(px(d, HomeTheme.TILE_RADIUS));
         card.setBackground(bg);
@@ -46,25 +48,20 @@ final class AppTile {
         } else {
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             card.addView(img, new FrameLayout.LayoutParams(-1, -1));
-            img.setPadding(px(d, 30), px(d, 10), px(d, 30), px(d, 26));
+            // The name is not drawn inside the plate: at 10sp it was unreadable from the couch and
+            // repeated the caption the card shows under focus. Banner apps never carried one.
+            img.setPadding(px(d, 30), px(d, 12), px(d, 30), px(d, 12));
             View glowDisc = new View(c);   // light pooling behind the icon
             GradientDrawable gd = new GradientDrawable();
             gd.setGradientType(GradientDrawable.RADIAL_GRADIENT);
             gd.setGradientRadius(px(d, 90));
             gd.setGradientCenter(0.5f, 0.42f);
-            gd.setColors(new int[]{(0x55 << 24) | (0x00FFFFFF & app.color), 0x00000000});
+            gd.setColors(new int[]{(0x66 << 24) | (0x00FFFFFF & app.color), 0x00000000});
             glowDisc.setBackground(gd);
             card.addView(glowDisc, 0, new FrameLayout.LayoutParams(-1, -1));
-            TextView nm = new TextView(c);
-            nm.setText(app.label);
-            nm.setTextSize(10);
-            nm.setTextColor(0xCCFFFFFF);
-            nm.setTypeface(Typo.medium(c));
-            nm.setSingleLine(true);
-            nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            nm.setGravity(Gravity.CENTER);
-            nm.setPadding(px(d, 8), 0, px(d, 8), px(d, 6));
-            card.addView(nm, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+            // A package with no icon drawable would otherwise be a blank plate: one letter of
+            // its name is enough to tell it apart from its neighbours.
+            if (app.art == null) card.addView(monogram(c, app, 34), new FrameLayout.LayoutParams(-1, -1));
         }
 
         GradientDrawable rim = new GradientDrawable();
@@ -113,6 +110,8 @@ final class AppTile {
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             img.setPadding(px(d, 8), px(d, 6), px(d, 8), px(d, 6));
             card.addView(img, new FrameLayout.LayoutParams(-1, -1));
+            if (app.icon == null && app.art == null)
+                card.addView(monogram(c, app, 22), new FrameLayout.LayoutParams(-1, -1));
         }
 
         GradientDrawable rim = new GradientDrawable();
@@ -255,6 +254,19 @@ final class AppTile {
         sheen.animate().translationX(width).alpha(0f)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.4f))
                 .setDuration(520).start();
+    }
+
+    /** The first letter of a tile's name, for a package whose icon drawable is missing. */
+    private static android.widget.TextView monogram(Context c, MainActivity.App app, float sp) {
+        android.widget.TextView t = new android.widget.TextView(c);
+        String name = app.label == null || app.label.isEmpty() ? "?" : app.label;
+        t.setText(name.substring(0, 1).toUpperCase(java.util.Locale.US));
+        t.setTextColor(0xE6FFFFFF);
+        t.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setGravity(Gravity.CENTER);
+        return t;
     }
 
     private static int px(float d, int dp) {

@@ -28,6 +28,15 @@
         <item>com.uptodown.installer</item>
     </string-array>
 
+    <!-- Apps that declare only a phone LAUNCHER activity and no LEANBACK_LAUNCHER one, so a TV
+         app list cannot see them. The Amazon Appstore is the one every Fire TV has; add any
+         other (for example com.audible.application.firetv) the same way. Missing apps are
+         skipped. These tiles start in the apps grid; as with any app, hold OK to move one into
+         the main row. -->
+    <string-array name="launcher_only_apps">
+        <item>com.amazon.venezia</item>
+    </string-array>
+
     <!-- Optional extras. Leave empty to switch them off.
          live_tv_package: your live TV app (e.g. ar.tvplayer.tv for TiviMate). Its tile is called
          "Live TV" and an Inputs row is added. Empty keeps the app's own name and hides the row. -->
@@ -47,7 +56,15 @@
          Empty = no button. Example: http://homeassistant.local:8123/api/webhook/tvhome_key_x7Rq2 -->
     <string name="aerial_url" translatable="false"></string>
 
-    <!-- Greeting shows "Good evening, <family_name>"; the date line ends with <device_name>. Both optional. -->
+    <!-- Interactive Home Assistant actions: one webhook that accepts a POST body {"id":"..."}.
+         The snapshot's "actions" array names up to four chips. Empty = no chips from the snapshot,
+         but a set ps5_url still adds its own PS5 chip. Example:
+         http://homeassistant.local:8123/api/webhook/tvhome_action_x7Rq2 -->
+    <string name="ha_action_url" translatable="false"></string>
+    <!-- Home Assistant webhook that wakes the PS5; adds a PS5 chip to the action strip. -->
+    <string name="ps5_url" translatable="false"></string>
+
+    <!-- Greeting shows "Good evening <family_name>"; the date line ends with <device_name>. Both optional. -->
     <string name="family_name" translatable="false"></string>
     <string name="device_name" translatable="false"></string>
     <string name="home_service_desc">Opens the Home launcher when Home is pressed.</string>

@@ -37,6 +37,9 @@ launcher/out/
 /REDDIT-POST.md
 /logo.png
 
+# Local Home Assistant deployment files with real webhook ids
+homeassistant/*.local.yaml
+
 # Local captures and one-off dumps
 screenshots/
 

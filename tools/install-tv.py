@@ -101,6 +101,12 @@ def main():
         shell(dev, f"settings put secure screensaver_components {PKG}/.ClockDream")
         dev.shell(f"cmd package set-home-activity {PKG}/.MainActivity")   # reports success even when Fire OS ignores it
         shell(dev, f"am start -n {PKG}/.MainActivity")
+        # Best effort: AOT-compile the launcher so its first cold start is quicker. Some Fire OS
+        # builds refuse this; the install is unaffected.
+        try:
+            dev.shell(f"cmd package compile -m speed -f {PKG}", read_timeout_s=120)
+        except Exception:
+            pass
 
         if args.no_reboot:
             print("\nInstalled. Reboot before relying on the Home key: it goes to Amazon until then.")
