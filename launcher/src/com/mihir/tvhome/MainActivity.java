@@ -2075,6 +2075,8 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- settings
 
     private final List<View> settingsRows = new ArrayList<>();
+    /** The scrolling Settings list, so a focused row can be lifted clear of the sheet's foot. */
+    private android.widget.ScrollView settingsScroll;
     private TextView batterySignValue;
     /** The Network row's second line, kept live so the sheet does not show a stale name. */
     private TextView settingsNetSub;
@@ -2154,6 +2156,8 @@ public class MainActivity extends Activity {
         rowsScroll.setPadding(0, dp(4), 0, dp(28));
         rowsScroll.addView(rows, new FrameLayout.LayoutParams(-1, -2));
         sheet.addView(rowsScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        settingsScroll = rowsScroll;
+        wireSettingsFocus();
 
         page.addView(sheet, lp(600, -1, Gravity.CENTER, 0, dp(28), 0, dp(28)));
         return page;
@@ -2189,9 +2193,10 @@ public class MainActivity extends Activity {
         s.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(s, llp(-1, -2, 0, dp(2), 0, 0));
         row.setOnFocusChangeListener((v, has) -> {
-                        // A quiet fill, no outline: the hairline read as a box drawn around the row.
+            // A quiet fill, no outline: the hairline read as a box drawn around the row.
             bg.setColor(has ? 0x1AFFFFFF : Color.TRANSPARENT);
             bg.setStroke(0, Color.TRANSPARENT);
+            if (has) keepSettingsRowVisible(row);
         });
         row.setOnClickListener(click);
         settingsRows.add(row);
@@ -2318,6 +2323,8 @@ public class MainActivity extends Activity {
         if (settingsPage == null) return;
         hideContinue();
         settingsShown = true;
+        // A list left at its foot from the last visit must greet the viewer at the top again.
+        if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
         settingsPage.setVisibility(View.VISIBLE);
         settingsPage.setAlpha(0f);
         settingsPage.animate().alpha(1f).setDuration(HomeTheme.MS_REVEAL).withLayer().start();
@@ -2328,6 +2335,45 @@ public class MainActivity extends Activity {
                 .setDuration(HomeTheme.MS_REVEAL + 80).start();
         scroll.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if (!settingsRows.isEmpty()) settingsRows.get(0).requestFocus();
+    }
+
+    /**
+     * One D-pad chain down the Settings list. The ScrollView's own focus search can leave the
+     * last row out, and its reveal scroll stops at the physical edge: the focused row then sits
+     * half under the sheet's foot. This keeps the cursor in the list and gives every row air.
+     */
+    private void wireSettingsFocus() {
+        for (int i = 0; i < settingsRows.size(); i++) {
+            View row = settingsRows.get(i);
+            row.setNextFocusUpId(i > 0 ? settingsRows.get(i - 1).getId() : row.getId());
+            row.setNextFocusDownId(i + 1 < settingsRows.size() ? settingsRows.get(i + 1).getId() : row.getId());
+            row.setNextFocusLeftId(row.getId());
+            row.setNextFocusRightId(row.getId());
+        }
+    }
+
+    /** Scrolls a focused Settings row fully inside the list, with the list's own air below it. */
+    private void keepSettingsRowVisible(View row) {
+        if (settingsScroll == null) return;
+        settingsScroll.post(() -> {
+            View child = settingsScroll.getChildAt(0);
+            int h = settingsScroll.getHeight();
+            if (child == null || h <= 0 || row.getHeight() <= 0) return;
+            int padTop = settingsScroll.getPaddingTop();
+            int padBottom = settingsScroll.getPaddingBottom();
+            int max = Math.max(0, child.getHeight() + padTop + padBottom - h);
+            int top = row.getTop() + child.getTop();
+            int bottom = top + row.getHeight();
+            int y = settingsScroll.getScrollY();
+            int target = y;
+            if (top - dp(6) < y + padTop) {
+                target = top - padTop - dp(6);
+            } else if (bottom + dp(6) > y + h - padBottom) {
+                target = bottom - h + padBottom + dp(6);
+            }
+            target = Math.max(0, Math.min(max, target));
+            if (target != y) settingsScroll.smoothScrollTo(0, target);
+        });
     }
 
     /** False from the moment Settings starts closing, so a quick reopen survives the fade. */

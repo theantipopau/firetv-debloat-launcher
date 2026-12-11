@@ -39,6 +39,9 @@ All notable changes to the Fire TV Debloat Launcher. Versions match `versionName
 - **The Settings rows have no outlines and the list has no dark foot.** The focused row is a
   quiet fill, the bottom fade is gone, and the list scrolls the focused row clear of the sheet's
   foot; a thin rule marks the list edge.
+- **The last Settings row is whole.** The D-pad chain reaches it, and a focused row now scrolls
+  clear of the list edge, so its caption and highlight are not cut. The list opens at the top
+  again after a visit that ended at the bottom.
 - **A live still fills the card even when it has transparency.** Only a guide's `artfit` channel
   mark stays contained at the right; treating every alpha image as a logo shrank some stills to a
   corner.
