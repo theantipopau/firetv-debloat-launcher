@@ -11,9 +11,9 @@ All notable changes to the Fire TV Debloat Launcher. Versions match `versionName
   2560x1440 centre crop, re-encoded once, so the set adds 6.4 MB to the APK. Every new canvas is
   credited as it comes up, on the Fire TV and the Samsung alike. `tools/fetch_art.py` downloads the
   set again from Wikimedia Commons.
-- **The Home Assistant deploy steps are in the repo.** `homeassistant/deploy/` has the updated
-  `tvhome_keep.py`, the `epg_urls` line for the Brisbane FTA guide, a Samba copy script and the
-  exact steps.
+- **The Home Assistant deploy steps are in the repo.** `homeassistant/tvhome_keep.py` is the updated
+  script; `homeassistant/deploy/` has the `epg_urls` line for the Brisbane FTA guide, a Samba copy
+  script and the exact steps.
 
 ### Changed
 - **The Now cards say what they are, and a live card shows its progress.** A red LIVE chip and an

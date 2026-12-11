@@ -22,8 +22,8 @@ This gives `media_player.<name>` which the scripts below use. If the TV's IP cha
 1. Copy `homeassistant/tvhome.yaml` to `/config/packages/tvhome.yaml` and make sure `configuration.yaml` has
    `homeassistant:` / `packages: !include_dir_named packages`.
 2. Copy `homeassistant/tvhome_keep.py` to `/config/tvhome/tvhome_keep.py`. If you cannot reach
-   the HA files, [`homeassistant/deploy/`](../homeassistant/deploy/DEPLOY.md) has the exact files
-   and steps, including the Brisbane FTA guide line.
+   the HA files, [`homeassistant/deploy/`](../homeassistant/deploy/DEPLOY.md) has the exact steps
+   and the Brisbane FTA guide line.
 3. Edit the lines marked `CHANGE` in `tvhome.yaml` (your Fire TV entities, your weather / power sensors).
 4. Developer tools > YAML > Check configuration, then restart HA once (a new `shell_command` needs a restart).
 5. In the launcher config set `ha_json_url` to `http://<ha-ip>:8123/local/tvhome.json`, `keep_json_url` to

@@ -1,11 +1,11 @@
 # Deploy the updated TV feed to Home Assistant
 
-I could not log in to `192.168.1.248`: SSH asks for a key or password, SMB has no share, and the
-HA API returns 401. Use one of the ways below. The files are in this folder.
+Use one of the ways below. The script is in the parent folder. The deploy files are in this
+folder.
 
 ## Files to apply
 
-1. `tvhome_keep.py` -> `/config/tvhome/tvhome_keep.py`
+1. `../tvhome_keep.py` -> `/config/tvhome/tvhome_keep.py`
 2. Add the Brisbane guide to `/config/secrets.yaml` (see `secrets-snippet.yaml`).
 
 If `epg_urls` already exists, add the Brisbane URL inside the same quotes:
@@ -20,7 +20,7 @@ streams; these cards read the XMLTV guides.
 ## Way A: File editor (easiest)
 
 1. Settings > Add-ons > Add-on store > **File editor** > Install > Start > Open Web UI.
-2. Open `/config/tvhome/tvhome_keep.py`. Select all, paste the contents of `tvhome_keep.py`, save.
+2. Open `/config/tvhome/tvhome_keep.py`. Select all, paste the contents of the script, save.
 3. Open `/config/secrets.yaml`. Add the `epg_urls` line, or append the Brisbane URL to the
    existing line. Save.
 4. Developer tools > Services > `shell_command.tvhome_keep` > **Call service**.
@@ -33,7 +33,7 @@ No HA restart is needed for the Python file. Restart only if you change `tvhome.
 1. Settings > Add-ons > **Samba share** > Install.
 2. Configuration: set `username` and `password`; keep the `config` share enabled; Start.
 3. On Windows, run `copy-to-ha.ps1` in PowerShell. It asks for the Samba password and copies
-   `tvhome_keep.py` to `config\tvhome\`.
+   the script to `config\tvhome\`.
    Or open `\\192.168.1.248\config` and copy the file by hand.
 4. Edit `config\secrets.yaml` with a UTF-8 editor and add the `epg_urls` line.
 5. Run the service as in Way A.
@@ -41,7 +41,7 @@ No HA restart is needed for the Python file. Restart only if you change `tvhome.
 ## Way C: Terminal & SSH add-on
 
 1. Open the add-on's terminal.
-2. `nano /config/tvhome/tvhome_keep.py`, paste the file, save.
+2. `nano /config/tvhome/tvhome_keep.py`, paste the contents of the script, save.
 3. `nano /config/secrets.yaml`, add the line, save.
 4. Run the service as in Way A.
 
