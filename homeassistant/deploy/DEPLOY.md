@@ -47,8 +47,8 @@ No HA restart is needed for the Python file. Restart only if you change `tvhome.
 
 ## What the new script does
 
-- Merges simulcasts of one fixture from different channels. It uses team aliases and a
-  15-minute start/end window, and the caption names the other channel.
+- Merges simulcasts of one fixture from different channels. It uses team aliases and merges
+  slots that overlap within 15 minutes, and the caption names the other channel.
 - Reads every guide in `epg_urls`. The Brisbane FTA guide adds 7, 9, 10, ABC and SBS.
 - Keeps the Plex cards and the new-on-Plex tile as before.
 

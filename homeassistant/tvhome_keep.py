@@ -387,7 +387,8 @@ def fixture_key(title):
         t = re.sub(r"\b" + phrase + r"\b", one, t)
     names = []
     for w in re.findall(r"[a-z0-9]+", t):
-        if w.isdigit() or w in FIXTURE_WORDS or re.fullmatch(r"\d+(?:st|nd|rd|th)", w):
+        if w.isdigit() or re.fullmatch(r"s\d+", w) or w in FIXTURE_WORDS \
+                or re.fullmatch(r"\d+(?:st|nd|rd|th)", w):
             continue
         names.append(TEAM_ALIASES.get(w, w))
     if len(set(names)) < 2:
@@ -402,14 +403,15 @@ def merge_simulcasts(cards):
         k = fixture_key(c["title"])
         key = None
         if k:
-            # Same fixture and the guides agree on the slot within 15 minutes. A time bucket
-            # would split a simulcast that straddles the bucket's edge.
+            # Same fixture and the slots overlap within 15 minutes. One channel may carry a
+            # long block while another carries a single session; a start/end match would miss it.
+            # A time bucket would split a simulcast that straddles the bucket's edge.
             for cand in order:
                 if cand[0] != k:
                     continue
                 ref = groups[cand][0]
-                if abs(c.get("start", 0) - ref.get("start", 0)) <= 900 \
-                        and abs(c.get("until", 0) - ref.get("until", 0)) <= 900:
+                if c.get("start", 0) <= ref.get("until", 0) + 900 \
+                        and ref.get("start", 0) <= c.get("until", 0) + 900:
                     key = cand
                     break
             if key is None:
