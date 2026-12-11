@@ -239,7 +239,9 @@ public class AlertReceiver extends BroadcastReceiver {
                 android.graphics.PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.END;
         lp.x = (int) (32 * d);
-        lp.y = (int) (28 * d);
+        // Below Home's top-right glass cluster: the card's translucent pane used to show those
+        // four buttons through it.
+        lp.y = (int) ((HomeTheme.ACTION_TOP + HomeTheme.ACTION_SIZE + 10) * d);
         try { wm.addView(card, lp); } catch (Exception e) { Log.w("TvHome", "alert add failed: " + e); return; }
         current = card;
         currentWm = wm;

@@ -1131,7 +1131,19 @@
     ["art/29.jpg", "The Oxbow \u00b7 Thomas Cole"],
     ["art/30.jpg", "Among the Sierra Nevada \u00b7 Bierstadt"],
     ["art/31.jpg", "Moonrise by the Sea \u00b7 Friedrich"],
-    ["art/32.jpg", "Water Lily Pond \u00b7 Monet"]
+    ["art/32.jpg", "Water Lily Pond \u00b7 Monet"],
+    ["art/40.jpg", "Stacks of Wheat \u00b7 Monet"],
+    ["art/41.jpg", "Poppy Field \u00b7 Monet"],
+    ["art/42.jpg", "La Grande Jatte \u00b7 Seurat"],
+    ["art/43.jpg", "Louveciennes in Snow \u00b7 Pissarro"],
+    ["art/44.jpg", "The Crystal Palace \u00b7 Pissarro"],
+    ["art/45.jpg", "The Seine at Port-Marly \u00b7 Sisley"],
+    ["art/46.jpg", "The Herring Net \u00b7 Homer"],
+    ["art/47.jpg", "Mishima: Morning Mist \u00b7 Hiroshige"],
+    ["art/48.jpg", "Landscape with Cottages \u00b7 Constable"],
+    ["art/49.jpg", "The Home of the Heron \u00b7 Inness"],
+    ["art/50.jpg", "Snow at Benzaiten Shrine \u00b7 Hiroshige"],
+    ["art/51.jpg", "Cotopaxi \u00b7 Church"]
   ];
   var ambMode = 0, ambFlip = 0, ambPaint = 0, idleCardT = null, idleGalleryT = null, galleryT = null;
 

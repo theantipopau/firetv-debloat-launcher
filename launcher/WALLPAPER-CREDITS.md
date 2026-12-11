@@ -3,7 +3,7 @@
 The collection is split by surface:
 
 - `launcher/assets/wallpapers/` — 22 landscape photographs for the home screen's slow slideshow.
-- `launcher/assets/art/` — 12 public-domain paintings for the screensaver.
+- `launcher/assets/art/` — 24 public-domain artworks for the screensaver.
 
 Photos and artworks from Wikimedia Commons, used under their free licences (featured pictures;
 paintings are public domain). Space imagery is deliberately not included.
@@ -49,3 +49,21 @@ Deri, CC BY-SA 4.0. https://commons.wikimedia.org/wiki/File%3ABreathtaking_beaut
 - `30.jpg` Albert Bierstadt - Among the Sierra Nevada, California - Google Art Project: Albert Bierstadt, Public domain. https://commons.wikimedia.org/wiki/File:Albert_Bierstadt_-_Among_the_Sierra_Nevada,_California_-_Google_Art_Project.jpg
 - `31.jpg` Caspar David Friedrich - Mondaufgang am Meer - Google Art Project: Caspar David Friedrich, Public domain. https://commons.wikimedia.org/wiki/File:Caspar_David_Friedrich_-_Mondaufgang_am_Meer_-_Google_Art_Project.jpg
 - `32.jpg` Water-lily Pond by Claude Monet, 1917-1919, Art Institute of Chicago: Claude Monet, Public domain. https://commons.wikimedia.org/wiki/File:Water-lily_Pond_by_Claude_Monet,_1917-1919,_Art_Institute_of_Chicago.JPG
+
+## Screensaver — landscape set (`launcher/assets/art/`)
+
+Twelve more public-domain works, each cut to a 2560x1440 centre crop because the saver fills the
+screen. The link opens the full painting. `tools/fetch_art.py` downloads the set again.
+
+- `40.jpg` Stacks of Wheat (End of Summer), 1890–91: Claude Monet, public domain. https://commons.wikimedia.org/wiki/File:Claude_Monet_-_Stacks_of_Wheat_%28End_of_Summer%29_-_1985.1103_-_Art_Institute_of_Chicago.jpg
+- `41.jpg` Poppy Field (Giverny), 1890–91: Claude Monet, public domain. https://commons.wikimedia.org/wiki/File:Claude_Monet_-_Poppy_Field_%28Giverny%29_-_1922.4465_-_Art_Institute_of_Chicago.jpg
+- `42.jpg` A Sunday on La Grande Jatte — 1884, 1884–86: Georges Seurat, public domain. https://commons.wikimedia.org/wiki/File:A_Sunday_on_La_Grande_Jatte%2C_Georges_Seurat%2C_1884.jpg
+- `43.jpg` Route de Versailles, Louveciennes, Snow, 1872: Camille Pissarro, public domain. https://commons.wikimedia.org/wiki/File:Camille_Pissarro_-_Route_de_Versailles_%C3%A0_saint-Germain_%C3%A0_Louveciennes_-_1872.jpg
+- `44.jpg` The Crystal Palace, 1871: Camille Pissarro, public domain. https://commons.wikimedia.org/wiki/File:Camille_Pissarro_-_Le_Crystal_Palace%2C_Londres.jpg
+- `45.jpg` The Seine at Port-Marly, Piles of Sand, 1875: Alfred Sisley, public domain. https://commons.wikimedia.org/wiki/File:Alfred_Sisley_-_The_Seine_at_Port-Marly%2C_Piles_of_Sand_-_1933.1177_-_Art_Institute_of_Chicago.jpg
+- `46.jpg` The Herring Net, 1885: Winslow Homer, public domain. https://commons.wikimedia.org/wiki/File:Winslow_Homer_-_The_Herring_Net_%281885%29.jpg
+- `47.jpg` Mishima: Morning Mist, c. 1833–34: Utagawa Hiroshige, public domain. https://commons.wikimedia.org/wiki/File:Mishima_Asa-Giri-%E6%9D%B1%E6%B5%B7%E9%81%93%E4%BA%94%E5%8D%81%E4%B8%89%E6%AC%A1%E4%B9%8B%E5%86%85_%E4%B8%89%E5%B3%B6_%E6%9C%9D%E9%9C%A7-Morning_Mist_MET_DP123235.jpg
+- `48.jpg` Landscape with Cottages, 1809–10: John Constable, public domain. https://commons.wikimedia.org/wiki/File:John_Constable_-_Landscape_with_Cottages_-_1944.1_-_Art_Institute_of_Chicago.jpg
+- `49.jpg` The Home of the Heron, 1893: George Inness, public domain. https://commons.wikimedia.org/wiki/File:George_Inness_-_The_Home_of_the_Heron_-_Google_Art_Project.jpg
+- `50.jpg` Snow at Benzaiten Shrine in Inokashira Pond, c. 1844–45: Utagawa Hiroshige, public domain. https://commons.wikimedia.org/wiki/File:Inokashira_no_ike_benzaiten_no_yashiro_LCCN2009615461.jpg
+- `51.jpg` Cotopaxi, 1862: Frederic Edwin Church, public domain. https://commons.wikimedia.org/wiki/File:Frederic_Edwin_Church_-_Cotopaxi_-_Google_Art_Project.jpg

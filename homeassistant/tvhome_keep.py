@@ -347,6 +347,98 @@ def title_key(title):
     return re.sub(r"[^a-z0-9]+", "", t)
 
 
+# Simulcast grouping: two guides rarely describe a fixture the same way ("Australia v
+# BLACKCAPS" and "AUS v NZL First Test Day 2"). Reduce a title to its team names so those
+# cards can merge; aliases cover the short forms the guides use. Words that are not teams stay
+# in the key, so two unrelated shows never merge just because both are "live".
+TEAM_ALIASES = {
+    "aus": "australia", "australia": "australia",
+    "nzl": "newzealand", "nz": "newzealand", "newzealand": "newzealand",
+    "blackcaps": "newzealand", "allblacks": "newzealand", "kiwis": "newzealand",
+    "kangaroos": "australia", "wallabies": "australia", "socceroos": "australia",
+    "eng": "england", "england": "england",
+    "ind": "india", "india": "india",
+    "pak": "pakistan", "pakistan": "pakistan",
+    "rsa": "southafrica", "sa": "southafrica", "southafrica": "southafrica",
+    "proteas": "southafrica", "springboks": "southafrica",
+    "wi": "westindies", "westindies": "westindies",
+    "sl": "srilanka", "srilanka": "srilanka",
+    "ban": "bangladesh", "bangladesh": "bangladesh",
+    "afg": "afghanistan", "afghanistan": "afghanistan",
+    "ire": "ireland", "ireland": "ireland",
+    "sco": "scotland", "scotland": "scotland",
+    "wal": "wales", "wales": "wales",
+    "fij": "fiji", "fiji": "fiji",
+}
+# Competition and format words: they describe the fixture, they are not one of its two sides.
+FIXTURE_WORDS = set("""live test international first second third fourth fifth day match game
+round r vs v versus at the a an of cup series cricket rugby football soccer afl nrl league sport
+sports championship tournament qualifier final semi quarter group stage leg
+""".split())
+
+
+def fixture_key(title):
+    """Sorted team names in a fixture, or "" when the title is not a two-sided matchup."""
+    t = re.sub(r"^live:\s*", "", title.split("|")[0].strip().lower())
+    # Two-word country names become the same token the short forms use, so "New Zealand" and
+    # "NZL" (and "BLACKCAPS") all land on newzealand.
+    for phrase, one in (("new zealand", "newzealand"), ("south africa", "southafrica"),
+                        ("sri lanka", "srilanka"), ("west indies", "westindies")):
+        t = re.sub(r"\b" + phrase + r"\b", one, t)
+    names = []
+    for w in re.findall(r"[a-z0-9]+", t):
+        if w.isdigit() or w in FIXTURE_WORDS or re.fullmatch(r"\d+(?:st|nd|rd|th)", w):
+            continue
+        names.append(TEAM_ALIASES.get(w, w))
+    if len(set(names)) < 2:
+        return ""
+    return " ".join(sorted(set(names)))
+
+
+def merge_simulcasts(cards):
+    """One card per fixture; the other channels are named in its caption."""
+    groups, order = {}, []
+    for c in cards:
+        k = fixture_key(c["title"])
+        key = None
+        if k:
+            # Same fixture and the guides agree on the slot within 15 minutes. A time bucket
+            # would split a simulcast that straddles the bucket's edge.
+            for cand in order:
+                if cand[0] != k:
+                    continue
+                ref = groups[cand][0]
+                if abs(c.get("start", 0) - ref.get("start", 0)) <= 900 \
+                        and abs(c.get("until", 0) - ref.get("until", 0)) <= 900:
+                    key = cand
+                    break
+            if key is None:
+                key = (k, len(order))
+        else:
+            key = ("", len(order))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(c)
+    merged = []
+    for key in order:
+        group = groups[key]
+        primary = group[0]   # `cards` is best-first, so the highest score leads
+        others = []
+        for c in group[1:]:
+            if c["channel"].lower() != primary["channel"].lower() and c["channel"] not in others:
+                others.append(c["channel"])
+        if others:
+            extra = ", ".join(others[:2])
+            if len(others) > 2:
+                extra += " +%d" % (len(others) - 2)
+            primary["caption"] = "%s \u00b7 also %s \u00b7 until %s" % (
+                primary["channel"], extra,
+                datetime.fromtimestamp(primary["until"]).strftime("%H:%M"))
+        merged.append(primary)
+    return merged
+
+
 def live_cards():
     """What is on right now, best first: live sport, then a film, from every guide in EPG_URLS."""
     now, found = time.time(), []
@@ -401,7 +493,7 @@ def live_cards():
                 # caption stays as a fallback for older builds.
                 "title": title, "channel": channel,
                 "caption": "%s \u00b7 until %s" % (channel, datetime.fromtimestamp(stop).strftime("%H:%M")),
-                "progress": 0, "uri": "", "_art": art,
+                "progress": 0, "start": int(start), "uri": "", "_art": art,
                 # The channel's own mark, for the caption line ("[7AFL] · until 21:39"): EPG icons are
                 # 200x100 at most, so the card can carry one without giving up its still.
                 "_badge": ch_icon,
@@ -420,6 +512,7 @@ def live_cards():
         if k and k not in seen:   # the same match on a simulcast channel only needs one card
             seen.add(k)
             unique.append(c)
+    unique = merge_simulcasts(unique)
     sports = [c for c in unique if c["_sport"]]
     films = [c for c in unique if not c["_sport"]]
     # Leave a slot for a film when one is on: the tile is sport *or* a movie, not four matches.
@@ -442,7 +535,8 @@ def write_tile(cards):
             open(path, "w", encoding="utf-8").write('{"items": []}')
         return
     sig = json.dumps([[c.get("kind", ""), c["title"], c.get("until", 0), c.get("uri", ""),
-                       c.get("_art", ""), c.get("_logo", ""), c.get("_badge", "")] for c in cards])
+                       c.get("_art", ""), c.get("_logo", ""), c.get("_badge", ""),
+                       c.get("caption", "")] for c in cards])
     old = {}
     try:
         old = json.load(open(path, encoding="utf-8"))

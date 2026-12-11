@@ -61,9 +61,9 @@ final class Typo {
         return regular(c);
     }
 
-    /** "Good morning Hurleys": the greeting and the household on one line, with no comma. */
+    /** The greeting line; the join lives in Times, where the plain-JVM test can reach it. */
     static String hello(String greeting, String family) {
-        return family == null || family.isEmpty() ? greeting : greeting + " " + family;
+        return Times.hello(greeting, family);
     }
 
     /** The floor: no role in this UI is smaller than a caption. */

@@ -3,6 +3,49 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.8 — 2026-12-11
+
+### Added
+- **Twelve more canvases, at TV size.** The screensaver's gallery grows to 24 public-domain works:
+  Monet, Seurat, Pissarro, Sisley, Homer, Constable, Inness, Hiroshige and Church. Each file is a
+  2560x1440 centre crop, re-encoded once, so the set adds 6.4 MB to the APK. Every new canvas is
+  credited as it comes up, on the Fire TV and the Samsung alike. `tools/fetch_art.py` downloads the
+  set again from Wikimedia Commons.
+- **The Home Assistant deploy steps are in the repo.** `homeassistant/deploy/` has the updated
+  `tvhome_keep.py`, the `epg_urls` line for the Brisbane FTA guide, a Samba copy script and the
+  exact steps.
+
+### Changed
+- **The Now cards say what they are, and a live card shows its progress.** A red LIVE chip and an
+  amber NEW ON PLEX chip replace the 8dp dot and the long eyebrow. A live card draws a 2dp bar
+  along its bottom edge from the guide's start and end, so the time left is visible without reading
+  the clock. `tvhome_keep.py` now sends each live programme's start time. When the guide has no
+  still, the channel's mark sits faint on the glass as a watermark instead of a bright plate.
+- **A long card title shrinks before it is cut.** It steps from 20sp down to 16sp, then takes an
+  ellipsis, instead of cutting at the first size.
+- **Two guides, one fixture.** Live cards merge a fixture that several channels describe
+  differently: "Australia v BLACKCAPS" and "AUS v NZL First Test Day 2" become one card, and its
+  meta names the other channel (`Sky Sport 9 · also Fox Cricket · until ...`). The merge uses team
+  names and common short forms; a 15-minute window on the start and end keeps separate fixtures
+  apart.
+- **Both guides are in the docs.** The IPTV guide and the Brisbane FTA guide must both be in
+  `epg_urls`; the M3U playlist only opens the stream and does not feed these cards.
+
+### Fixed
+- **The alert card clears Home's top-right controls.** It sits below them now, so their four glass
+  buttons no longer show through its pane.
+- **The top-right Settings pill no longer clips.** The cluster measures again when the chip's
+  label appears, so the white capsule stays inside the glass at its right edge.
+- **The Settings rows have no outlines and the list has no dark foot.** The focused row is a
+  quiet fill, the bottom fade is gone, and the list scrolls the focused row clear of the sheet's
+  foot; a thin rule marks the list edge.
+- **A live still fills the card even when it has transparency.** Only a guide's `artfit` channel
+  mark stays contained at the right; treating every alpha image as a logo shrank some stills to a
+  corner.
+- **The dock and the apps grid wrap.** LEFT from the dock's first tile lands on All apps at the
+  far right, and RIGHT returns. In the apps grid, LEFT from a row's first tile lands on its last,
+  and RIGHT returns.
+
 ## 1.7.7 — 2026-12-11
 
 ### Changed

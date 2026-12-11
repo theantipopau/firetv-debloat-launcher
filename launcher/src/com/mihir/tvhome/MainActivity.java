@@ -932,8 +932,9 @@ public class MainActivity extends Activity {
         row.setClipChildren(false);
         // One quiet glass cluster instead of four loose circles: the chips keep their own focus
         // treatment, but at rest they read as a single control, not four things asking for a look.
-        row.setPadding(dp(5), dp(5), dp(5), dp(5));
-        GradientDrawable cluster = HomeTheme.glassPill(HomeTheme.ACTION_SIZE / 2 + 5,
+        row.setPadding(dp(8), dp(8), dp(8), dp(8));
+        row.setClipToPadding(false);
+        GradientDrawable cluster = HomeTheme.glassPill(HomeTheme.ACTION_SIZE / 2 + 8,
                 getResources().getDisplayMetrics().density);
         glasses.add(cluster);
         row.setBackground(cluster);
@@ -963,7 +964,7 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * The top-right controls, drawn the way tvOS draws its own: an icon in a 44dp glass circle at
+     * The top-right controls, drawn the way tvOS draws its own: an icon in a 40dp glass circle at
      * rest, and under the cursor a white capsule with dark ink that says what it does. The network
      * chip's label is the network itself.
      */
@@ -986,9 +987,11 @@ public class MainActivity extends Activity {
         b.setOnClickListener(click);
         b.setOnFocusChangeListener((v, has) -> {
             paintChip(b, (Integer) v.getTag(), has, label.get());
-            v.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f)
-                    .setInterpolator(has ? HomeTheme.settle() : HomeTheme.ease())
-                    .setDuration(HomeTheme.MS_FOCUS).start();
+            // The fill and the label are the cue. The old 1.06 scale fought the cluster's
+            // padding, so the white pill overflowed the glass at its top and right edges. The
+            // label changes the chip's width, so the cluster must measure again in the same pass.
+            if (v.getParent() instanceof View) ((View) v.getParent()).requestLayout();
+            b.post(() -> { if (b.getParent() instanceof View) ((View) b.getParent()).requestLayout(); });
             if (has) lastFocusedId = v.getId();
         });
         return b;
@@ -1040,7 +1043,7 @@ public class MainActivity extends Activity {
     private static final class NowPane {
         FrameLayout root;
         ImageView art, badge;
-        View dot, scrim, words;
+        View scrim, words, bar, barFill;
         TextView source, title, meta;
     }
 
@@ -1077,11 +1080,11 @@ public class MainActivity extends Activity {
             return root.getVisibility() == View.VISIBLE && !items.isEmpty();
         }
 
-        /** The item's full-bleed still, or null when it only has a logo or a transparent mark. */
+        /** The item's full-bleed still, or null when the guide says it is a channel mark. */
         Bitmap still(int i) {
             if (i < 0 || i >= items.size() || i >= images.size()) return null;
             Bitmap img = images.get(i);
-            return img != null && !items.get(i).artfit && !img.hasAlpha() ? img : null;
+            return img != null && items.get(i).isStill() ? img : null;
         }
 
         void advance() {
@@ -1148,11 +1151,15 @@ public class MainActivity extends Activity {
             Feed.Item it = items.get(i);
             Bitmap logo = logos.get(i), img = images.get(i);
             Bitmap badge = i < badges.size() ? badges.get(i) : null;
-            // A still fills the card; a logo or a transparent mark cannot be cropped, so it is
-            // contained at the card's right end, clear of the words, on the plain glass.
-            boolean still = img != null && !it.artfit && !img.hasAlpha();
+            // A still fills the card even when it carries transparency: treating every alpha
+            // image as a logo left a small mark stuck in a corner of the card. `artfit` is the
+            // guide's own word for a channel logo, so that is what decides containment now.
+            boolean still = img != null && it.isStill();
             Bitmap art = still ? img : (logo != null ? logo : img);
             p.art.setImageBitmap(art);
+            // A live card with no still falls back to the channel's mark: keep it faint, so it reads
+            // as a watermark on the glass instead of a bright plate beside the words.
+            p.art.setImageAlpha(still || !it.live() ? 255 : 90);
             p.art.setScaleType(still ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
             int cardW = root.getWidth() > 0 ? root.getWidth() : dp(HomeTheme.NOW_W);
             int markLeft = cardW - dp(HomeTheme.NOW_MARK_W);
@@ -1162,15 +1169,37 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams wlp = (FrameLayout.LayoutParams) p.words.getLayoutParams();
             wlp.rightMargin = dp(still ? HomeTheme.NOW_PAD : HomeTheme.NOW_MARK_W);
             p.words.setLayoutParams(wlp);
-            p.title.setText(it.title);
             boolean isLive = it.live();
-            // No brand on the eyebrow: the dock calls that app Live TV now, and "on TiviMate"
-            // only brings back the name that confused the point of it.
-            p.source.setText(isLive ? "Live now"
-                    : "Now Showing on " + (it.app.isEmpty() ? "Plex" : it.app));
-            android.graphics.drawable.Drawable dbg = p.dot.getBackground();
-            if (dbg instanceof GradientDrawable)
-                ((GradientDrawable) dbg).setColor(isLive ? 0xFFFF453A : 0xFFE5A00D);
+            // One chip names the source: LIVE for the guide, NEW ON PLEX for the marquee. It reads
+            // from the couch where the old 8dp dot did not, and the chip's colour still does the
+            // work the dot's did.
+            p.source.setText(isLive ? "LIVE" : "NEW ON PLEX");
+            p.source.setTextColor(isLive ? 0xFFFFFFFF : 0xFF1A1200);
+            GradientDrawable chip = new GradientDrawable();
+            chip.setCornerRadius(dp(4));
+            chip.setColor(isLive ? 0xFFFF453A : 0xFFE5A00D);
+            p.source.setBackground(chip);
+            // A long title steps down before it is cut, the way the hero title does. The floor is
+            // the card's own 16sp, so the caption and the title still share one scale.
+            android.graphics.Paint tp = new android.graphics.Paint();
+            tp.setTypeface(Typo.semibold(MainActivity.this));
+            int titleAvail = cardW - dp(HomeTheme.NOW_PAD)
+                    - dp(still ? HomeTheme.NOW_PAD : HomeTheme.NOW_MARK_W) - dp(2);
+            float titleSp = TitleFit.size(it.title, 20f, 16f, titleAvail, (text, size) -> {
+                tp.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size,
+                        getResources().getDisplayMetrics()));
+                return tp.measureText(text);
+            });
+            p.title.setText(it.title);
+            p.title.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp);
+            // The live programme's elapsed share: a 2dp capsule inside the bottom edge. A card
+            // with no start and end (every Plex card) keeps it hidden.
+            double prog = it.liveProgress(System.currentTimeMillis() / 1000L);
+            int trackW = cardW - 2 * dp(HomeTheme.NOW_PAD);
+            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) p.barFill.getLayoutParams();
+            flp.width = Math.round((float) (trackW * prog));
+            p.barFill.setLayoutParams(flp);
+            p.bar.setVisibility(prog > 0 && prog < 1 ? View.VISIBLE : View.GONE);
             String meta = nowMeta(it);
             // A live card's channel mark stands where the channel's name was: "7AFL \u00B7 until 21:39"
             // becomes the EPG logo and the time. The name is still the fallback when the guide has no icon.
@@ -1308,24 +1337,19 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_VERTICAL);
+        // The words sit above the bar's band, not over it.
+        col.setPadding(0, 0, 0, dp(HomeTheme.NOW_BAR_BAND));
 
-        // The eyebrow says where it is playing: a red dot for "live now" on TiviMate, an amber one
-        // for the marquee line when it is a new title on Plex.
+        // One chip names the source: red LIVE, amber NEW ON PLEX. A chip reads at couch distance
+        // where the old 8dp dot did not.
         LinearLayout eyebrow = new LinearLayout(this);
         eyebrow.setOrientation(LinearLayout.HORIZONTAL);
         eyebrow.setGravity(Gravity.CENTER_VERTICAL);
-        View dot = new View(this);
-        GradientDrawable dg = new GradientDrawable();
-        dg.setShape(GradientDrawable.OVAL);
-        dg.setColor(0xFFFF453A);
-        dot.setBackground(dg);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
-        dlp.rightMargin = dp(9);
-        eyebrow.addView(dot, dlp);
-        TextView source = text(16, "sans-serif-medium", 0xCCFFFFFF);
-        source.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        TextView source = text(14, "sans-serif-semibold", Color.WHITE);
+        source.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        source.setLetterSpacing(0.08f);
         source.setSingleLine(true);
-        source.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        source.setPadding(dp(7), dp(3), dp(7), dp(3));
         eyebrow.addView(source, new LinearLayout.LayoutParams(-2, -2));
         col.addView(eyebrow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1355,8 +1379,29 @@ public class MainActivity extends Activity {
         col.addView(metaRow, llp(-1, -2, 0, dp(4), 0, 0));
         root.addView(col, lp(-1, -2, Gravity.CENTER_VERTICAL,
                 dp(HomeTheme.NOW_PAD), 0, dp(HomeTheme.NOW_MARK_W), 0));
+        // The live programme's progress: a 2dp capsule inside the card's bottom edge. The track is
+        // the card's full inside width; the fill is scaled in render().
+        FrameLayout track = new FrameLayout(this);
+        GradientDrawable tg = new GradientDrawable();
+        tg.setCornerRadius(dp(1));
+        tg.setColor(0x33FFFFFF);
+        track.setBackground(tg);
+        track.setVisibility(View.GONE);
+        View fill = new View(this);
+        GradientDrawable fg = new GradientDrawable();
+        fg.setCornerRadius(dp(1));
+        fg.setColor(0xCCFFFFFF);
+        fill.setBackground(fg);
+        track.addView(fill, new FrameLayout.LayoutParams(0, -1));
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-1, dp(HomeTheme.NOW_BAR_H));
+        tlp.gravity = Gravity.BOTTOM;
+        tlp.leftMargin = dp(HomeTheme.NOW_PAD);
+        tlp.rightMargin = dp(HomeTheme.NOW_PAD);
+        tlp.bottomMargin = dp(HomeTheme.NOW_BAR_BOTTOM);
+        root.addView(track, tlp);
         p.words = col;
-        p.dot = dot;
+        p.bar = track;
+        p.barFill = fill;
         p.badge = badge;
         p.source = source;
         p.title = title;
@@ -1490,7 +1535,8 @@ public class MainActivity extends Activity {
         }
         StringBuilder sb = new StringBuilder();
         for (Feed.Item it : items) {
-            sb.append(it.title).append('|').append(it.image).append('|')
+            sb.append(it.title).append('|').append(it.sub).append('|')
+                    .append(it.start).append('|').append(it.image).append('|')
                     .append(it.logo).append('|').append(it.badge).append('|')
                     .append(it.until).append('|');
         }
@@ -1541,7 +1587,7 @@ public class MainActivity extends Activity {
         if (!it.channel.isEmpty()) sb.append(it.channel);
         if (it.until > 0) {
             if (sb.length() > 0) sb.append(" \u00B7 ");
-            sb.append("ends ").append(Times.clockTime(it.until,
+            sb.append("until ").append(Times.clockTime(it.until,
                     android.text.format.DateFormat.is24HourFormat(this),
                     java.time.ZoneId.systemDefault()));
         }
@@ -2049,7 +2095,7 @@ public class MainActivity extends Activity {
         // The same lit pane as the dock and the Home Assistant sheet: a highlight on the top
         // edge, a tinted body and a shaded foot, not one flat dark rectangle.
         HomeTheme.fillGlass(bg, 0xF00E0E10);
-        bg.setStroke(dp(1), 0x1FFFFFFF);
+        bg.setStroke(dp(1), 0x14FFFFFF);
         sheet.setBackground(bg);
         sheet.setClickable(true);   // a click on the sheet is not a click outside it
         sheet.setOnClickListener(v -> { });
@@ -2060,6 +2106,11 @@ public class MainActivity extends Activity {
         TextView hint = text(Typo.CAPTION, "sans-serif", HomeTheme.TEXT_60);
         hint.setText("Back returns home");
         sheet.addView(hint, llp(-2, -2, 0, dp(2), 0, dp(18)));
+        // A quiet rule marks where the fixed header ends and the scrolling list begins, so a
+        // half-row at the top reads as a list edge rather than as a clipped row.
+        View listRule = new View(this);
+        listRule.setBackgroundColor(0x14FFFFFF);
+        sheet.addView(listRule, llp(-1, dp(1), 0, 0, 0, dp(8)));
 
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -2098,26 +2149,11 @@ public class MainActivity extends Activity {
         // Air above the first row and below the last: a focused row at either end used to sit
         // flush against the scroll window and read as cut off.
         rowsScroll.setClipToPadding(false);
-        rowsScroll.setPadding(0, dp(4), 0, dp(10));
+        // Air below the last row, so a focused row scrolls clear of the sheet's foot. No fade:
+        // the dark band at the bottom read as a shadow, not as a hint.
+        rowsScroll.setPadding(0, dp(4), 0, dp(28));
         rowsScroll.addView(rows, new FrameLayout.LayoutParams(-1, -2));
-        // The list scrolls under the fixed title, so its first and last rows meet a hard edge.
-        // Short fades at both ends dissolve the cut and tell the eye the list continues.
-        FrameLayout listWrap = new FrameLayout(this);
-        listWrap.addView(rowsScroll, new FrameLayout.LayoutParams(-1, -1));
-        // The top fade lives only while the list is scrolled: at rest a band under the hint
-        // read as a grey scrollbar, but with rows cut at the top edge it is a shadow.
-        View topFade = new View(this);
-        topFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x66000000, 0x00000000}));
-        topFade.setAlpha(0f);
-        listWrap.addView(topFade, new FrameLayout.LayoutParams(-1, dp(12), Gravity.TOP));
-        rowsScroll.setOnScrollChangeListener((v, sx, sy, ox, oy) ->
-                topFade.animate().alpha(sy > 0 ? 1f : 0f).setDuration(120).start());
-        View bottomFade = new View(this);
-        bottomFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x00000000, 0x8C000000}));
-        listWrap.addView(bottomFade, new FrameLayout.LayoutParams(-1, dp(18), Gravity.BOTTOM));
-        sheet.addView(listWrap, new LinearLayout.LayoutParams(-1, 0, 1f));
+        sheet.addView(rowsScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         page.addView(sheet, lp(600, -1, Gravity.CENTER, 0, dp(28), 0, dp(28)));
         return page;
@@ -2153,11 +2189,9 @@ public class MainActivity extends Activity {
         s.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(s, llp(-1, -2, 0, dp(2), 0, 0));
         row.setOnFocusChangeListener((v, has) -> {
-            // A lifted pane, not a flat white bar: a quiet fill and a hairline that says where
-            // the row ends, so the list has the same glass language as the rest of the screen.
+                        // A quiet fill, no outline: the hairline read as a box drawn around the row.
             bg.setColor(has ? 0x1AFFFFFF : Color.TRANSPARENT);
-            bg.setStroke(has ? Math.max(1, Math.round(getResources().getDisplayMetrics().density)) : 0,
-                    has ? 0x3DFFFFFF : 0x00000000);
+            bg.setStroke(0, Color.TRANSPARENT);
         });
         row.setOnClickListener(click);
         settingsRows.add(row);
@@ -3468,9 +3502,10 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Explicit D-pad targets: one row per press, and nothing wraps. Down from the pill opens the
-     * hidden resume row instead of moving the cursor (see dispatchKeyEvent), so the dock's own
-     * down target only matters once that row is open.
+     * Explicit D-pad targets: one row per press. The dock's ends wrap: left from the first tile
+     * lands on the All apps plate, and right from it lands back on the first tile. Down from the
+     * pill opens the hidden resume row instead of moving the cursor (see dispatchKeyEvent), so the
+     * dock's own down target only matters once that row is open.
      */
     private void wireFocus() {
         int d = dockCards.size(), g = gridCards.size(), c = cwCards.size();
@@ -3537,7 +3572,9 @@ public class MainActivity extends Activity {
                     : cardId != View.NO_ID ? cardId
                     : statusBlock == null ? firstId : statusBlock.getId();
             card.setNextFocusUpId(up);
-            card.setNextFocusLeftId(i == 0 ? card.getId() : dockCards.get(i - 1).getId());
+            card.setNextFocusLeftId(i == 0
+                    ? (dockAppsSlot != null ? dockAppsSlot.getId() : card.getId())
+                    : dockCards.get(i - 1).getId());
             card.setNextFocusRightId(i < d - 1 ? dockCards.get(i + 1).getId()
                     : dockAppsSlot != null ? dockAppsSlot.getId() : card.getId());
             card.setNextFocusDownId(c > 0 && cwOpen
@@ -3547,7 +3584,7 @@ public class MainActivity extends Activity {
         if (dockAppsSlot != null) {
             int id = dockAppsSlot.getId();
             dockAppsSlot.setNextFocusLeftId(d > 0 ? dockCards.get(d - 1).getId() : id);
-            dockAppsSlot.setNextFocusRightId(id);
+            dockAppsSlot.setNextFocusRightId(d > 0 ? dockCards.get(0).getId() : id);
             dockAppsSlot.setNextFocusUpId(hasPlex ? plexDeck.root.getId()
                     : cardId != View.NO_ID ? cardId : statusBlock == null ? id : statusBlock.getId());
             dockAppsSlot.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(cols - 1, g - 1)).getId() : id);
@@ -3569,8 +3606,11 @@ public class MainActivity extends Activity {
                     : gridCards.get(j - cols).getId());
             card.setNextFocusDownId(j + cols < g ? gridCards.get(j + cols).getId()
                     : r < lastRow ? gridCards.get(g - 1).getId() : card.getId());
-            card.setNextFocusLeftId(col == 0 ? card.getId() : gridCards.get(j - 1).getId());
-            card.setNextFocusRightId(col == cols - 1 || j == g - 1 ? card.getId() : gridCards.get(j + 1).getId());
+            // Each grid row loops: left from its first tile lands on its last, and right from
+            // the last lands on the first. A short last row wraps within its own tiles.
+            int rowStart = r * cols, rowEnd = Math.min(rowStart + cols - 1, g - 1);
+            card.setNextFocusLeftId(col == 0 ? gridCards.get(rowEnd).getId() : gridCards.get(j - 1).getId());
+            card.setNextFocusRightId(j == rowEnd ? gridCards.get(rowStart).getId() : gridCards.get(j + 1).getId());
         }
     }
 
@@ -4667,6 +4707,16 @@ public class MainActivity extends Activity {
                 if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
                 return true;
             }
+            // The dock's ends wrap even if focus search ignores the explicit ids.
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT && !dockCards.isEmpty()
+                    && now == dockCards.get(0) && dockAppsSlot != null) {
+                dockAppsSlot.requestFocus();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_RIGHT && now == dockAppsSlot && !dockCards.isEmpty()) {
+                dockCards.get(0).requestFocus();
+                return true;
+            }
             // Up from the pill lands on the card directly above it, not in the status block.
             if (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP && dockCards.contains(now)) {
                 int i = dockCards.indexOf(now);
@@ -4768,4 +4818,6 @@ public class MainActivity extends Activity {
         HomeScrollView(Context c) { super(c); }
         @Override protected int computeScrollDeltaToGetChildRectOnScreen(android.graphics.Rect r) { return 0; }
     }
+
+
 }

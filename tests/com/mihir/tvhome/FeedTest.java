@@ -19,7 +19,7 @@ public final class FeedTest {
         // and a show called "Bob's Burgers" would otherwise be a parser bug waiting to happen.
         String live = "{\"sig\":\"x\",\"items\":["
                 + "{\"kind\":\"live\",\"app\":\"TiviMate\",\"pkg\":\"ar.tvplayer.tv\",\"title\":\"Test - South Africa v Australia\","
-                + "\"channel\":\"7AFL\",\"caption\":\"7AFL \u00B7 until 21:00\",\"until\":1793239200,\"progress\":0,"
+                + "\"channel\":\"7AFL\",\"caption\":\"7AFL \u00B7 until 21:00\",\"until\":1793239200,\"start\":1793235600,\"progress\":0,"
                 + "\"badge\":\"http://ha/local/tvhome/live0_badge.png\"},"
                 + "{\"kind\":\"live\",\"title\":\"NBA Basketball\",\"channel\":\"ESPN\",\"until\":1793237700},"
                 + "{\"kind\":\"new\",\"app\":\"Plex\",\"title\":\"Verity\",\"sub\":\"2026 \\u00b7 2h 00m\",\"progress\":0,"
@@ -31,6 +31,14 @@ public final class FeedTest {
         expect("parsed count", "5", String.valueOf(parsed.size()));
         expect("live flag", "true", String.valueOf(parsed.get(0).live()));
         expect("live until", "1793239200", String.valueOf(parsed.get(0).until));
+        expect("live start", "1793235600", String.valueOf(parsed.get(0).start));
+        // Half an hour into an hour-long programme: the card's progress hairline reads 0.5. The
+        // numbers before the start and after the end clamp instead of drawing a bar off the card.
+        expect("live progress half", "0.5", String.valueOf(parsed.get(0).liveProgress(1793237400)));
+        expect("live progress before start", "0.0", String.valueOf(parsed.get(0).liveProgress(1793230000)));
+        expect("live progress after end", "1.0", String.valueOf(parsed.get(0).liveProgress(1793240000)));
+        expect("new card has no live progress", "0.0", String.valueOf(parsed.get(2).liveProgress(1793237400)));
+        expect("live with no start", "0.0", String.valueOf(parsed.get(1).liveProgress(1793237400)));
         // A live item says "caption", not "sub": the card's third line reads either.
         expect("live caption as sub", "7AFL \u00B7 until 21:00", parsed.get(0).sub);
         // The channel mark the caption shows instead of the channel's name (v1.4); absent means text.

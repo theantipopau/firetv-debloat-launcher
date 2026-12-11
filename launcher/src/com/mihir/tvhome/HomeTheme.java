@@ -82,6 +82,11 @@ final class HomeTheme {
      * contained in this much of the card's right end instead; the text stops short of it.
      */
     static final int NOW_MARK_W = 140;
+    /** The live progress capsule: 2dp tall, 6dp above the card's foot, with an 8dp band kept
+     *  clear under the words so the bar can never cross the meta line. */
+    static final int NOW_BAR_H = 2;
+    static final int NOW_BAR_BOTTOM = 6;
+    static final int NOW_BAR_BAND = 8;
 
     // ---- dock: one glass pill of banner tiles, name under each
     /** 8dp above the 48dp safe margin: the pill sits lower now that the greeting needs the room. */

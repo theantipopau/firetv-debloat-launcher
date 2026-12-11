@@ -318,8 +318,8 @@ public class SaverView extends FrameLayout {
 
     private void loadWall() {
         if (walls.length == 0) return;
-        // Another painting, never the one already on screen: with four canvases, a random repeat
-        // would be noticed long before the ten minutes are up.
+        // Another painting, never the one already on screen: with two dozen canvases, a random
+        // repeat would be noticed long before the ten minutes are up.
         int index = rnd.nextInt(walls.length);
         if (walls.length > 1 && index == wallIndex) index = (index + 1) % walls.length;
         wallIndex = index;
@@ -493,7 +493,7 @@ public class SaverView extends FrameLayout {
         }
     }
 
-    /** The four canvases are fixed, so their labels are too; a new file simply has no caption. */
+    /** The canvases are fixed, so their labels are too; a new file without a case has no caption. */
     private static String artCredit(String file) {
         if (file == null) return "";
         switch (file) {
@@ -509,6 +509,18 @@ public class SaverView extends FrameLayout {
             case "30.jpg": return "Among the Sierra Nevada \u00B7 Bierstadt";
             case "31.jpg": return "Moonrise by the Sea \u00B7 Friedrich";
             case "32.jpg": return "Water Lily Pond \u00B7 Monet";
+            case "40.jpg": return "Stacks of Wheat \u00B7 Monet";
+            case "41.jpg": return "Poppy Field \u00B7 Monet";
+            case "42.jpg": return "La Grande Jatte \u00B7 Seurat";
+            case "43.jpg": return "Louveciennes in Snow \u00B7 Pissarro";
+            case "44.jpg": return "The Crystal Palace \u00B7 Pissarro";
+            case "45.jpg": return "The Seine at Port-Marly \u00B7 Sisley";
+            case "46.jpg": return "The Herring Net \u00B7 Homer";
+            case "47.jpg": return "Mishima: Morning Mist \u00B7 Hiroshige";
+            case "48.jpg": return "Landscape with Cottages \u00B7 Constable";
+            case "49.jpg": return "The Home of the Heron \u00B7 Inness";
+            case "50.jpg": return "Snow at Benzaiten Shrine \u00B7 Hiroshige";
+            case "51.jpg": return "Cotopaxi \u00B7 Church";
             default: return "";
         }
     }
