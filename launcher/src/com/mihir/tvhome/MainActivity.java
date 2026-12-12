@@ -326,6 +326,10 @@ public class MainActivity extends Activity {
     protected void onResume() {
         HomeKeyService.coverGone();
         visible = true;
+        // Each return home starts fresh. Left true from an earlier visit, it switched off the guards
+        // below, so when the Home-key cover let go of the window, focus fell to the first
+        // focusable view, the status block, instead of the dock.
+        userNavigated = false;
         super.onResume();
         getSharedPreferences("tvhome", 0).edit().putBoolean("foreground", true).apply();   // read by BootReceiver
         soundsOn = getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("nav_sounds", true);
