@@ -3,6 +3,36 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.9 — 2026-12-13
+
+### Added
+- **The car on the battery line.** A small shark and the Shark 6's charge, "🦈 72%", after the
+  house load on Home, on the screensaver's energy row and as a pill on the Samsung. Green while it
+  charges, amber under 25%, dimmed after a day without a report. Hidden until Home Assistant's BYD
+  Vehicle integration reports `sensor.shark_6_battery_level`; the snapshot now sends `car` and
+  `car_charging`.
+- **Live progress.** The guide now sends each programme's start, so the live card's progress bar
+  shows how far through it is.
+- **Posters fit the card.** A portrait still (the guide's sport posters are 960x1440) used to be
+  cropped to a blurry band from its middle. Now its colours, blurred, fill the card and the whole
+  poster stands sharp at the right end.
+- **Push-in on focus.** A focused card's artwork drifts 6% closer over nine seconds, as the tvOS
+  top shelf does; a transform only, so nothing is redrawn.
+
+### Changed
+- The LIVE and NEW ON PLEX chips are 12sp in a slimmer pad, so they no longer press against the
+  card's top edge.
+
+### Fixed
+- **An idle home battery no longer looks offline.** Its 0 W power sensors never change at night,
+  so the battery line dimmed as stale. Freshness now also counts the house load, which comes from
+  the same integration.
+- The screensaver said "Idle left" when the battery estimate was a state rather than a time; it
+  now says "Battery idle".
+- **Samsung:** the house pill stretched across the screen while the house drew from the grid: its
+  `grid` class shared a name with the app grid's layout rule. It is `ongrid` now. The solar pill
+  hides at night instead of reading "Solar 0.0 kW", as on the Fire TV.
+
 ## 1.7.8 — 2026-12-11
 
 ### Added

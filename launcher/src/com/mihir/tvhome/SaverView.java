@@ -45,9 +45,9 @@ public class SaverView extends FrameLayout {
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Random rnd = new Random();
     private final TextView clock, meridian, date, weather, energyToday, next, credit;
-    private final TextView batteryValue, solarValue, houseValue;
+    private final TextView batteryValue, solarValue, houseValue, carValue;
     private final ImageView batteryMark, solarMark, houseMark;
-    private final LinearLayout block, clockRow, energyRow, batteryItem, solarItem, houseItem;
+    private final LinearLayout block, clockRow, energyRow, batteryItem, solarItem, houseItem, carItem;
     private final ImageView wall;
     private final RainView rain;
     private String[] walls = new String[0];
@@ -127,7 +127,13 @@ public class SaverView extends FrameLayout {
         houseItem = energyItem(houseMark, houseValue);
         energyRow.addView(batteryItem);
         energyRow.addView(solarItem);
+        carValue = energyValue();
+        ImageView carMark = mark(R.drawable.ic_house, HomeTheme.TEXT_70);
+        carMark.setImageTintList(null);
+        carMark.setImageDrawable(HomeTheme.sharkMark(getResources(), dp(18)));
+        carItem = energyItem(carMark, carValue);
         energyRow.addView(houseItem);
+        energyRow.addView(carItem);
         energyRow.setVisibility(GONE);
         block.addView(energyRow, top(10));
 
@@ -468,7 +474,16 @@ public class SaverView extends FrameLayout {
             houseMark.setImageTintList(ColorStateList.valueOf(grid ? HomeTheme.BAT_ORANGE : HomeTheme.TEXT_70));
         }
 
-        boolean any = hasBattery || producing || hasHouse;
+        String car = clean(j.optString("car", ""));
+        String carPct = Cards.carPercent(car);
+        carItem.setVisibility(carPct.isEmpty() ? GONE : VISIBLE);
+        if (!carPct.isEmpty()) {
+            carValue.setText(carPct);
+            carValue.setTextColor(Cards.carColor(car, "1".equals(j.optString("car_charging", ""))));
+            carItem.setAlpha(age(ages, "car") > 86400 ? HomeTheme.STALE : 1f);
+        }
+
+        boolean any = hasBattery || producing || hasHouse || !carPct.isEmpty();
         energyRow.setVisibility(any ? VISIBLE : GONE);
         spaceEnergyRow();
 

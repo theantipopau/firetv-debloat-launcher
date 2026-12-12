@@ -174,6 +174,26 @@ final class Cards {
         }
     }
 
+    /** The car's charge as the battery line shows it, "82%"; empty when Home Assistant has none. */
+    static String carPercent(String raw) {
+        try {
+            double v = Double.parseDouble(raw.trim());
+            return v < 0 || v > 100 ? "" : Math.round(v) + "%";
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** Green while it charges, amber when it is low, otherwise the line's own white. */
+    static int carColor(String raw, boolean charging) {
+        if (charging) return 0xFF34C759;
+        try {
+            return Double.parseDouble(raw.trim()) < 25 ? 0xFFFF9F0A : 0xE6FFFFFF;   // HomeTheme.BAT_ORANGE, TEXT_90
+        } catch (RuntimeException e) {
+            return 0xE6FFFFFF;
+        }
+    }
+
     static String solarLine(String todayKwh, String left) {
         String today = todayKwh == null ? "" : todayKwh.trim();
         String span = left == null ? "" : left.trim();
@@ -192,13 +212,15 @@ final class Cards {
         if (l.startsWith("unknown") || l.startsWith("unavailable")) return "";
         // The old template stripped "Lasts "; if a sensor still sends it, keep the sentence form.
         if (l.startsWith("lasts ")) return span.substring(6).trim() + " left";
+        // A state with no figure in it ("Idle") is not a span: "Battery idle", never "Idle left".
+        if (!span.matches(".*\\d.*")) return "Battery " + l;
         return batteryPhrase(span) ? span : span + " left";
     }
 
     /** True when the sensor's value is already a phrase rather than a bare duration. */
     private static boolean batteryPhrase(String span) {
         String l = span.toLowerCase(Locale.US);
-        return l.startsWith("full") || l.startsWith("empty") || l.startsWith("charging")
+        return !span.matches(".*\\d.*") || l.startsWith("full") || l.startsWith("empty") || l.startsWith("charging")
                 || l.startsWith("discharging") || l.startsWith("battery")
                 || l.startsWith("until ") || l.startsWith("in ")
                 || l.contains(" left") || l.contains(" in ") || l.contains(" until ")

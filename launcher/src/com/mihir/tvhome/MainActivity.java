@@ -135,8 +135,8 @@ public class MainActivity extends Activity {
             statusBins, statusHint;
     private LinearLayout statusBlock, statusLineBox;
     private View statusWeatherRow, statusBatteryRow, statusAcRow, statusBinsRow;
-    private LinearLayout statusSolarGroup, statusHouseGroup;
-    private TextView statusHouse;
+    private LinearLayout statusSolarGroup, statusHouseGroup, statusCarGroup;
+    private TextView statusHouse, statusCar;
     private ImageView statusBatteryIcon;
     private View topActions;
     private View actionApps, actionSettings;
@@ -835,6 +835,13 @@ public class MainActivity extends Activity {
         statusHouse = lineText();
         statusHouseGroup = energyGroup(R.drawable.ic_house, HomeTheme.TEXT_70, statusHouse);
         ((LinearLayout) statusBatteryRow).addView(statusHouseGroup, new LinearLayout.LayoutParams(-2, -2));
+        // And the car's charge behind a small shark, once Home Assistant reports it: "\uD83E\uDD88 82%".
+        statusCar = lineText();
+        statusCarGroup = energyGroup(R.drawable.ic_house, 0, statusCar);
+        ImageView shark = (ImageView) statusCarGroup.getChildAt(0);
+        shark.setImageTintList(null);
+        shark.setImageDrawable(HomeTheme.sharkMark(getResources(), dp(HomeTheme.LINE_ICON)));
+        ((LinearLayout) statusBatteryRow).addView(statusCarGroup, new LinearLayout.LayoutParams(-2, -2));
         statusAc = lineText();
         statusAcRow = statusLine(R.drawable.ic_ac, statusAc);
         statusBins = lineText();
@@ -1157,6 +1164,10 @@ public class MainActivity extends Activity {
             boolean still = img != null && it.isStill();
             Bitmap art = still ? img : (logo != null ? logo : img);
             p.art.setImageBitmap(art);
+            // A pane left pushed-in by focus must come back at its own size.
+            p.art.animate().cancel();
+            p.art.setScaleX(1f);
+            p.art.setScaleY(1f);
             // A live card with no still falls back to the channel's mark: keep it faint, so it reads
             // as a watermark on the glass instead of a bright plate beside the words.
             p.art.setImageAlpha(still || !it.live() ? 255 : 90);
@@ -1176,7 +1187,7 @@ public class MainActivity extends Activity {
             p.source.setText(isLive ? "LIVE" : "NEW ON PLEX");
             p.source.setTextColor(isLive ? 0xFFFFFFFF : 0xFF1A1200);
             GradientDrawable chip = new GradientDrawable();
-            chip.setCornerRadius(dp(4));
+            chip.setCornerRadius(dp(5));
             chip.setColor(isLive ? 0xFFFF453A : 0xFFE5A00D);
             p.source.setBackground(chip);
             // A long title steps down before it is cut, the way the hero title does. The floor is
@@ -1302,6 +1313,13 @@ public class MainActivity extends Activity {
             // Keep the pane in both states: setColor would flatten the gradient the card arrived
             // with, so a card that has been focused once lost its lit edge for the rest of the evening.
             HomeTheme.fillGlass(glass, has ? 0x7A101014 : glassColor);
+            // The still drifts closer while the card is focused, the tvOS top shelf's slow push-in.
+            // A transform on the image's own render node: nothing is redrawn as it moves.
+            View art = deck.panes[deck.front].art;
+            art.animate().cancel();
+            if (has && motionFull) art.animate().scaleX(1.06f).scaleY(1.06f).setDuration(9000)
+                    .setInterpolator(new android.view.animation.LinearInterpolator()).start();
+            else art.animate().scaleX(1f).scaleY(1f).setDuration(HomeTheme.MS_FOCUS).start();
             // Focus is the pause: OK must open exactly what is on screen.
             handler.removeCallbacks(deck.tick);
             if (!has) deck.start();   // back on its own slot, not on whichever moment focus left
@@ -1345,11 +1363,13 @@ public class MainActivity extends Activity {
         LinearLayout eyebrow = new LinearLayout(this);
         eyebrow.setOrientation(LinearLayout.HORIZONTAL);
         eyebrow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView source = text(14, "sans-serif-semibold", Color.WHITE);
-        source.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        source.setLetterSpacing(0.08f);
+        // 12sp without font padding: at 14sp the chip pressed against the card's top edge.
+        TextView source = text(12, "sans-serif-semibold", Color.WHITE);
+        source.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        source.setLetterSpacing(0.1f);
         source.setSingleLine(true);
-        source.setPadding(dp(7), dp(3), dp(7), dp(3));
+        source.setIncludeFontPadding(false);
+        source.setPadding(dp(6), dp(3), dp(6), dp(3));
         eyebrow.addView(source, new LinearLayout.LayoutParams(-2, -2));
         col.addView(eyebrow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1441,9 +1461,33 @@ public class MainActivity extends Activity {
 
     private List<Bitmap> art(List<Feed.Item> items) {
         List<Bitmap> out = new ArrayList<>();
-        for (Feed.Item it : items)
-            out.add(it.image.isEmpty() ? null
-                    : Net.image(it.image, 4000, 4000, 1, NOW_PIXELS));
+        for (Feed.Item it : items) {
+            Bitmap b = it.image.isEmpty() ? null : Net.image(it.image, 4000, 4000, 1, NOW_PIXELS);
+            out.add(b != null && it.isStill() && b.getHeight() > b.getWidth() * 0.9f ? posterCard(b) : b);
+        }
+        return out;
+    }
+
+    /**
+     * A portrait still (the guide's sport posters are 960x1440) made card-shaped: cropped to the
+     * card it became a blurry band from the middle of the poster. Instead the poster's own colours,
+     * blurred and dimmed, fill the card and the whole poster stands sharp at its right end.
+     */
+    static Bitmap posterCard(Bitmap src) {
+        int h = 220, w = h * 11 / 2;   // the card's ~5.5:1
+        Bitmap out;
+        try {
+            out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+        } catch (Throwable t) {
+            return src;
+        }
+        Canvas c = new Canvas(out);
+        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        Bitmap fill = Blur.frost(src, 48, 24);
+        if (fill != null) c.drawBitmap(fill, null, new android.graphics.Rect(0, 0, w, h), p);
+        c.drawColor(0x33000000);   // light: the card's own scrim darkens the words' side
+        int pw = Math.round(h * src.getWidth() / (float) src.getHeight());
+        c.drawBitmap(src, null, new android.graphics.Rect(w - pw, 0, w, h), p);
         return out;
     }
 
@@ -2794,6 +2838,15 @@ public class MainActivity extends Activity {
             if (producing) {
                 statusSolar.setText(Times.kw(solar) + " kW");
                 statusSolarGroup.setAlpha(Times.stale(age(ages, "solar")) ? HomeTheme.STALE : 1f);
+            }
+            String car = j.optString("car", "");
+            String carPct = Cards.carPercent(car);
+            statusCarGroup.setVisibility(carPct.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!carPct.isEmpty()) {
+                statusCar.setText(carPct);
+                statusCar.setTextColor(Cards.carColor(car, "1".equals(j.optString("car_charging", ""))));
+                // The car reports when it wakes, not every minute: dim it only after a day.
+                statusCarGroup.setAlpha(age(ages, "car") > 86400 ? HomeTheme.STALE : 1f);
             }
         }
 
