@@ -3,7 +3,7 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
-## 1.7.9 — unreleased
+## 1.7.9 — 2026-12-13
 
 ### Added
 - **The car on the battery line.** A small shark and the Shark 6's charge, "🦈 72%", after the
