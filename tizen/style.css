@@ -198,7 +198,11 @@ html, body {
 .pill svg.g { width: 18px; height: 18px; margin-right: 9px; }
 .pill.solar svg { color: rgba(255,255,255,.9); }
 .pill.using svg { color: rgba(255,255,255,.6); }
-.pill.using.grid svg { color: #ff9f0a; }
+.pill.using.ongrid svg { color: #ff9f0a; }   /* not .grid: that is the app grid's layout class */
+/* The car: a shark emoji as its mark, the figure green while it charges, amber when low. */
+.pill .emoji { font-style: normal; font-size: 17px; line-height: 1; margin-right: 8px; }
+.pill.car.charging span { color: #34c759; }
+.pill.car.low span { color: #ff9f0a; }
 
 /* Quiet sensors and a missed read dim, but stay readable on a bright wallpaper. */
 .pill.stale { opacity: .55; }

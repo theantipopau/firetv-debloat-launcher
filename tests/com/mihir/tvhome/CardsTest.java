@@ -6,6 +6,7 @@ public final class CardsTest {
 
     public static void main(String[] args) {
         gridDraw();
+        car();
         artworkOrder();
         binsWording();
         weatherWording();
@@ -91,6 +92,8 @@ public final class CardsTest {
         eq("no names, no guess", "1 person home", Cards.peopleLine("1", "  "));
 
         eq("a day's solar", "46.7 kWh today \u00B7 8 h 38 m left", Cards.solarLine("46.7", "8 h 38 m"));
+        eq("an idle battery", "76.3 kWh today \u00B7 Battery idle", Cards.solarLine("76.3", "Idle"));
+        eq("idle alone", "Battery idle", Cards.solarLine("", "Idle"));
         eq("charging phrase keeps its words", "6.1 kWh today \u00B7 Full in 8 h 8 m",
                 Cards.solarLine("6.1", "Full in 8 h 8 m"));
         eq("charging phrase alone", "Full in 8 h 8 m", Cards.solarLine("", "Full in 8 h 8 m"));
@@ -135,6 +138,16 @@ public final class CardsTest {
 
     private static void eq(String what, String want, String got) {
         check(what + " (" + got + " == " + want + ")", want.equals(got));
+    }
+
+    private static void car() {
+        eq("rounded", "82%", Cards.carPercent("81.6"));
+        eq("blank until the integration reports", "", Cards.carPercent(""));
+        eq("unavailable", "", Cards.carPercent("unavailable"));
+        eq("out of range", "", Cards.carPercent("140"));
+        eq("charging is green", 0xFF34C759, Cards.carColor("10", true));
+        eq("low is amber", 0xFFFF9F0A, Cards.carColor("18", false));
+        eq("otherwise white", 0xE6FFFFFF, Cards.carColor("60", false));
     }
 
     private static void gridDraw() {

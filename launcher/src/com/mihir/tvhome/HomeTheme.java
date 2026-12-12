@@ -302,4 +302,18 @@ final class HomeTheme {
         int b = (int) (android.graphics.Color.blue(c) * f);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
+
+    /**
+     * The car's mark: the shark emoji drawn into a bitmap the size of the other line marks, so it
+     * sits in the same ImageView slot as the sun and the house. Untinted: the emoji keeps its colour.
+     */
+    static android.graphics.drawable.Drawable sharkMark(android.content.res.Resources res, int px) {
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setTextSize(px * 0.86f);
+        p.setTextAlign(android.graphics.Paint.Align.CENTER);
+        android.graphics.Paint.FontMetrics fm = p.getFontMetrics();
+        new android.graphics.Canvas(b).drawText("\uD83E\uDD88", px / 2f, px / 2f - (fm.ascent + fm.descent) / 2f, p);
+        return new android.graphics.drawable.BitmapDrawable(res, b);
+    }
 }

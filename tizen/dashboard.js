@@ -239,6 +239,8 @@
     } else if (kind === "solar") {
       icon = '<svg class="g" viewBox="0 0 24 24" aria-hidden="true">' +
         '<path d="M13.4 2 4.8 13.2h5.9l-1 8.8 8.6-11.4h-5.9z" fill="currentColor"/></svg>';
+    } else if (kind === "car") {
+      icon = '<i class="emoji" aria-hidden="true">\uD83E\uDD88</i>';   // the Shark: a shark
     } else {
       icon = '<svg class="g" viewBox="0 0 24 24" aria-hidden="true">' +
         '<path d="M4 10.4 12 3.4l8 7M6.4 9.4v10.2h11.2V9.4" fill="none" stroke="currentColor" ' +
@@ -259,7 +261,7 @@
       if (isOld(snap, "battery")) { b.className += " stale"; }
       made.push(b);
     }
-    if (solar !== null) {
+    if (solar !== null && solar > 0.05) {   // hidden at night, as on the Fire TV, not "0.0 kW"
       var s = pill("solar", "Solar " + one(solar) + " kW");
       if (isOld(snap, "solar")) { s.className += " stale"; }
       made.push(s);
@@ -268,8 +270,18 @@
       var h = pill("using", "Using " + one(house) + " kW");
       if (isOld(snap, "house")) { h.className += " stale"; }
       // Amber while the house pulls over 0.1 kW from the grid, as on the Fire TV (Cards.onGrid).
-      else if (num(snap.grid) !== null && num(snap.grid) > 0.1 && !isOld(snap, "grid")) { h.className += " grid"; }
+      else if (num(snap.grid) !== null && num(snap.grid) > 0.1 && !isOld(snap, "grid")) { h.className += " ongrid"; }
       made.push(h);
+    }
+
+    var car = num(snap.car);
+    if (car !== null && car >= 0 && car <= 100) {
+      var c = pill("car", Math.round(car) + "%");
+      if (Number(snap.car_charging) === 1) { c.className += " charging"; }
+      else if (car < 25) { c.className += " low"; }
+      // The car reports when it wakes, not every minute: dim it only after a day.
+      if (snap.ages && Number(snap.ages.car) > 86400) { c.className += " stale"; }
+      made.push(c);
     }
 
     if (!made.length) { return null; }
