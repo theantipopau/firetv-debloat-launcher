@@ -554,7 +554,10 @@ public class MainActivity extends Activity {
         left.setClipChildren(false);
         left.setClipToPadding(false);
         left.addView(buildStatusBlock());
-        page.addView(left, lp(dp(HomeTheme.NOW_W), -2, Gravity.TOP | Gravity.START,
+        // At least NOW_W, wider when a line needs it: battery, sun, house and car on one line
+        // ran past the fixed width and cut the car's figure off.
+        left.setMinimumWidth(dp(HomeTheme.NOW_W));
+        page.addView(left, lp(-2, -2, Gravity.TOP | Gravity.START,
                 dp(HomeTheme.SAFE), dp(HomeTheme.CLOCK_TOP), 0, 0));
 
         // Sat on the dock's glass, one gutter above it, and stretched between the margins as on the
@@ -2843,8 +2846,9 @@ public class MainActivity extends Activity {
             String carPct = Cards.carPercent(car);
             statusCarGroup.setVisibility(carPct.isEmpty() ? View.GONE : View.VISIBLE);
             if (!carPct.isEmpty()) {
-                statusCar.setText(carPct);
-                statusCar.setTextColor(Cards.carColor(car, "1".equals(j.optString("car_charging", ""))));
+                boolean charging = "1".equals(j.optString("car_charging", ""));
+                statusCar.setText(Cards.carLabel(car, charging));
+                statusCar.setTextColor(Cards.carColor(car, charging));
                 // The car reports when it wakes, not every minute: dim it only after a day.
                 statusCarGroup.setAlpha(age(ages, "car") > 86400 ? HomeTheme.STALE : 1f);
             }

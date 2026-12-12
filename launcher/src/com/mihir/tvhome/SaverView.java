@@ -478,8 +478,9 @@ public class SaverView extends FrameLayout {
         String carPct = Cards.carPercent(car);
         carItem.setVisibility(carPct.isEmpty() ? GONE : VISIBLE);
         if (!carPct.isEmpty()) {
-            carValue.setText(carPct);
-            carValue.setTextColor(Cards.carColor(car, "1".equals(j.optString("car_charging", ""))));
+            boolean charging = "1".equals(j.optString("car_charging", ""));
+            carValue.setText(Cards.carLabel(car, charging));
+            carValue.setTextColor(Cards.carColor(car, charging));
             carItem.setAlpha(age(ages, "car") > 86400 ? HomeTheme.STALE : 1f);
         }
 

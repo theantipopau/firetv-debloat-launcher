@@ -145,6 +145,9 @@ public final class CardsTest {
         eq("blank until the integration reports", "", Cards.carPercent(""));
         eq("unavailable", "", Cards.carPercent("unavailable"));
         eq("out of range", "", Cards.carPercent("140"));
+        eq("bolt while charging", "53% \u26A1", Cards.carLabel("53", true));
+        eq("no bolt otherwise", "53%", Cards.carLabel("53", false));
+        eq("nothing to show", "", Cards.carLabel("", true));
         eq("charging is green", 0xFF34C759, Cards.carColor("10", true));
         eq("low is amber", 0xFFFF9F0A, Cards.carColor("18", false));
         eq("otherwise white", 0xE6FFFFFF, Cards.carColor("60", false));

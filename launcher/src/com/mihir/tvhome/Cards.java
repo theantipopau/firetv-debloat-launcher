@@ -184,6 +184,12 @@ final class Cards {
         }
     }
 
+    /** "53%", and "53% \u26A1" while it charges. */
+    static String carLabel(String raw, boolean charging) {
+        String pct = carPercent(raw);
+        return pct.isEmpty() || !charging ? pct : pct + " \u26A1";
+    }
+
     /** Green while it charges, amber when it is low, otherwise the line's own white. */
     static int carColor(String raw, boolean charging) {
         if (charging) return 0xFF34C759;
