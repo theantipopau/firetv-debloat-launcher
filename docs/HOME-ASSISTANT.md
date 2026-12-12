@@ -39,6 +39,7 @@ Keys (all optional; an empty or missing value hides that tile):
 | `temp`, `feels` | `22`, `21` | 72sp temperature, condition and "feels" beside it |
 | `solar`, `battery`, `house` | `3.2`, `72`, `1.4` | top row of tiles: kW (one decimal), %, kW; while producing, `solar` also prints beside the battery line as `☀ 3.2 kW` |
 | `bat_power` | `1916` | signed watts: the battery mark is green charging, orange discharging, red below 20%; the words stay white |
+| `car`, `car_charging` | `54`, `1` | an EV's charge after the house load on Home, the screensaver and the Tizen pills: `🦈 54%`, green with `⚡` while `car_charging` is 1, amber under 25%; empty hides it. `ages.car` dims it only after a day, since a car reports when it wakes |
 | `inside`, `ac` | `24.5`, `cool` | bottom row: indoor temperature, air-con state |
 | `bins` | `General bins - out tonight` | "General" with `Tonight` / `Tomorrow` under it, in the one accent colour |
 | `rain` | `Dry right now - 0.0 mm today` | one line; a dry forecast collapses to "No rain expected" |

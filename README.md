@@ -5,7 +5,7 @@
 A clean, fast, ad-free home screen for **Amazon Fire TV**, plus a reversible debloat script. No ads, no sponsored rows, no
 account, no cloud. Works on its own; [Home Assistant](docs/HOME-ASSISTANT.md) is optional.
 
-Current release: **v1.7.8** — see the [changelog](CHANGELOG.md).
+Current release: **v1.7.10** — see the [changelog](CHANGELOG.md).
 
 ![Home screen](docs/img/home.jpg)
 
@@ -24,9 +24,10 @@ Other Fire OS 7 devices will probably work. Not tested on Fire OS 8 / Vega OS de
   one glass dock of your main apps, and every other app behind **All apps**. The clock follows the TV's own
   12/24-hour setting.
 - **Live now, then new on Plex.** Two rotating cards above the dock: what is on TiviMate right now, read from your
-  XMLTV guide (the channel's own logo and when it ends), and the newest films and episodes on Plex. They change half
-  a beat apart, so the two never turn together, hold still while focused, and OK opens the one on screen. Ten of
-  each take a turn.
+  XMLTV guide (the channel's own logo, when it ends and a bar for how far through it is), and the newest films and
+  episodes on Plex. Portrait posters sit whole and sharp at the card's end over a blur of their own colours, and a
+  focused card's art drifts slowly closer, like the Apple TV top shelf. They change half a beat apart, so the two
+  never turn together, hold still while focused, and OK opens the one on screen. Ten of each take a turn.
 - **Home button takes you here.** Fire OS blocks other apps for a few seconds after Home is pressed, so a cover screen
   (the same landscape, clock and dock, with skeleton lines) hides Amazon's home until the launcher opens.
 - Hold OK on any app to move it, add it to the main row, hide it, open its info or uninstall it. No rebuild needed.
@@ -37,15 +38,18 @@ Other Fire OS 7 devices will probably work. Not tested on Fire OS 8 / Vega OS de
   what the settings app declares (system/software/firmware/device update pages, then About) and logs every
   candidate it sees under the `TvHome` log tag, so an update page can be pinned per device.
 - Screensaver (big clock over a drifting painting; its title and artist fade in briefly, and the house's battery,
-  solar and load sit at a glance) instead of Amazon's ad-supported one.
+  solar, load and the car's charge sit at a glance) instead of Amazon's ad-supported one.
 - Alert cards over whatever is playing: doorbell, bins, timers (`am broadcast`, or from Home Assistant). Only shell/ADB
   senders can trigger one, so an app installed on the TV cannot spoof a card.
 - **Debloat script** (reversible): disables Amazon shopping, ad-ID and content-recognition packages, limits ad tracking, speeds up animations.
 - Optional Home Assistant link: the frosted block top-left shows the weather and inside temperature, the battery
-  (with the roof's solar output beside it while producing), air con and bins; OK opens its detail sheet (solar,
+  (with the roof's solar output while producing, the house's load, and an EV's charge as a small 🦈 and its %, green
+  with a ⚡ while it charges), air con and bins; OK opens its detail sheet (solar,
   house load, sunrise/sunset, who is home). Down from the dock reveals **Continue Watching**, and the package adds a
   sleep timer and a doorbell card.
   Plus [prompts for Claude, Codex or any AI agent](docs/AI-PROMPTS.md) that do the setup for you.
+- **Samsung (Tizen) dashboard:** the same clock, lines, energy pills and app grid as a web app for a Samsung TV,
+  fed by the same Home Assistant snapshot. See [docs/TIZEN.md](docs/TIZEN.md).
 
 ## Quick start
 1. On the TV: Settings > My Fire TV > About, press OK on the device name 7 times, then Developer Options > turn on **ADB debugging**.
