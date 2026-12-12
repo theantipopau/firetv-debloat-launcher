@@ -408,8 +408,10 @@ public class HomeKeyService extends AccessibilityService {
             bars.addView(bar, p);
         }
 
+        // As wide as the launcher's column: at least NOW_W, more when its lines' picture is wider.
+        block.setMinimumWidth(px(d, HomeTheme.NOW_W));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                px(d, HomeTheme.NOW_W), -2, Gravity.TOP | Gravity.START);
+                -2, -2, Gravity.TOP | Gravity.START);
         lp.setMargins(px(d, HomeTheme.SAFE), px(d, HomeTheme.CLOCK_TOP), 0, 0);
         f.addView(block, lp);
 

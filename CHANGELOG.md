@@ -3,6 +3,18 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.10 — 2026-12-13
+
+### Added
+- **A bolt while the car charges:** "🦈 54% ⚡" on Home, the screensaver and the Samsung pill.
+
+### Fixed
+- **The car's figure was cut off.** Battery, sun, house and car on one line ran past the status
+  column's fixed width, leaving only the shark. The column (and the Home-key cover) now grows to
+  fit its widest line, never narrower than before.
+- The car reads Home Assistant's real BYD ids (`sensor.byd_shark_battery_level`,
+  `binary_sensor.byd_shark_charging`), not the `shark_6` names 1.7.9 guessed.
+
 ## 1.7.9 — 2026-12-13
 
 ### Added

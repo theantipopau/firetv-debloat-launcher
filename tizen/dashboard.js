@@ -276,8 +276,9 @@
 
     var car = num(snap.car);
     if (car !== null && car >= 0 && car <= 100) {
-      var c = pill("car", Math.round(car) + "%");
-      if (Number(snap.car_charging) === 1) { c.className += " charging"; }
+      var charging = Number(snap.car_charging) === 1;
+      var c = pill("car", Math.round(car) + "%" + (charging ? " \u26A1" : ""));
+      if (charging) { c.className += " charging"; }
       else if (car < 25) { c.className += " low"; }
       // The car reports when it wakes, not every minute: dim it only after a day.
       if (snap.ages && Number(snap.ages.car) > 86400) { c.className += " stale"; }
