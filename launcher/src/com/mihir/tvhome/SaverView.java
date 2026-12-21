@@ -48,7 +48,8 @@ public class SaverView extends FrameLayout {
     private final TextView batteryValue, solarValue, houseValue, carValue;
     private final ImageView batteryMark, solarMark, houseMark;
     private final LinearLayout block, clockRow, energyRow, batteryItem, solarItem, houseItem, carItem;
-    private final ImageView wall;
+    private ImageView wall, wallBack;
+    private final View wash;
     private final RainView rain;
     private String[] walls = new String[0];
     private String wallDir = ART_DIR;
@@ -57,21 +58,24 @@ public class SaverView extends FrameLayout {
     private final Runnable creditFade;
     private boolean running;
     private Bitmap currentWall;
+    private boolean late;
+    /** The last snapshot that arrived, how old its file was, and when (elapsedRealtime). */
+    private volatile String raw;
+    private volatile long rawAge, rawAt;
 
     public SaverView(Context c) {
         super(c);
         setBackgroundColor(Color.BLACK);
-        wall = new ImageView(c);
-        wall.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        wall.setAlpha(WALL_ALPHA);
-        addView(wall, new LayoutParams(-1, -1));
+        // Two layers, so one painting dissolves into the next instead of through black.
+        wallBack = wallLayer(c);
+        wall = wallLayer(c);
         addView(vignette(c), new LayoutParams(-1, -1));
         rain = new RainView(c);   // over the painting, under the words
         addView(rain, new LayoutParams(-1, -1));
 
         // The paintings are brighter than the photographs were. A soft floor under the type keeps
         // white legible on a wheatfield or a sunset without hiding the canvas above it.
-        View wash = new View(c);
+        wash = new View(c);
         wash.setBackground(HomeTheme.bottomWash());
         addView(wash, new LayoutParams(-1, dp(300), Gravity.BOTTOM));
 
@@ -140,7 +144,7 @@ public class SaverView extends FrameLayout {
         // The day's solar and the battery's runway, quieter than the live row above it.
         energyToday = label(Typo.CAPTION, Typo.regular(c), HomeTheme.TEXT_70);
         energyToday.setVisibility(GONE);
-        block.addView(energyToday, top(4));
+        block.addView(energyToday, top(8));
 
         next = label(Typo.CAPTION, Typo.regular(c), HomeTheme.ACCENT);
         next.setVisibility(GONE);
@@ -184,6 +188,24 @@ public class SaverView extends FrameLayout {
                 walls = photos == null ? new String[0] : photos;
             }
         } catch (java.io.IOException ignored) { }
+    }
+
+    private ImageView wallLayer(Context c) {
+        ImageView v = new ImageView(c);
+        v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        v.setAlpha(0f);
+        addView(v, new LayoutParams(-1, -1));
+        return v;
+    }
+
+    private boolean lateNow() {
+        return MainActivity.saverDims(getContext())
+                && TimeOfDay.lateNight(java.time.LocalTime.now().getHour());
+    }
+
+    /** The painting's brightness: half as much late at night, when the room is dark. */
+    private float wallAlpha() {
+        return late ? WALL_ALPHA * 0.5f : WALL_ALPHA;
     }
 
     private int dp(float v) {
@@ -256,6 +278,8 @@ public class SaverView extends FrameLayout {
     public void start() {
         if (running) return;
         running = true;
+        late = lateNow();
+        block.setAlpha(late ? 0.7f : 1f);
         loadWall();
         fetchInfo();
         tick = new Runnable() {
@@ -266,7 +290,7 @@ public class SaverView extends FrameLayout {
                 n++;
                 if (n > 1 && n % 30 == 0) shift();
                 if (n % 600 == 0) loadWall();
-                if (n % 300 == 0) fetchInfo();
+                if (n % 60 == 0) fetchInfo();
                 h.postDelayed(this, 1000);
             }
         };
@@ -284,7 +308,15 @@ public class SaverView extends FrameLayout {
         long sec = now.getTime() / 1000L;
         java.time.ZoneId zone = java.time.ZoneId.systemDefault();
         boolean is24 = android.text.format.DateFormat.is24HourFormat(getContext());
-        clock.setText(Times.clockDigits(sec, is24, zone));
+        String digits = Times.clockDigits(sec, is24, zone);
+        if (digits.contentEquals(clock.getText())) return;   // once a minute, not sixty layouts
+        clock.setText(digits);
+        boolean night = lateNow();
+        if (night != late) {
+            late = night;
+            wall.animate().alpha(wallAlpha()).setDuration(8000).start();
+            block.animate().alpha(late ? 0.7f : 1f).setDuration(8000).start();
+        }
         // The home screen leaves the meridian off deliberately. The saver is the one screen that
         // can be read many hours later, so 9:00 there should not be a guess between morning and night.
         String mer = Times.meridian(sec, is24, zone);
@@ -305,19 +337,21 @@ public class SaverView extends FrameLayout {
     }
 
     /**
-     * The slow zoom, stepped four times a second rather than animated every frame: about half a
-     * pixel a step, and a quarter of the redraws. The saver runs all night, so frames are watts.
+     * The slow zoom, one step a second for as long as the painting is up: about a fifth of a pixel
+     * a step, as on Home. The saver runs all night, so frames are watts, and a picture that stops
+     * after two minutes is a still one for the other eight.
      */
     private void drift() {
         final long from = android.os.SystemClock.elapsedRealtime();
         final Bitmap mine = currentWall;
+        final ImageView v = wall;
         h.post(new Runnable() {
             @Override public void run() {
                 if (!running || mine != currentWall) return;
-                float t = Math.min(1f, (android.os.SystemClock.elapsedRealtime() - from) / 120_000f);
-                wall.setScaleX(1f + 0.12f * t);
-                wall.setScaleY(1f + 0.12f * t);
-                if (t < 1f) h.postDelayed(this, 250);
+                float t = Math.min(1f, (android.os.SystemClock.elapsedRealtime() - from) / 600_000f);
+                v.setScaleX(1f + 0.12f * t);
+                v.setScaleY(1f + 0.12f * t);
+                if (t < 1f) h.postDelayed(this, 1000);
             }
         });
     }
@@ -337,16 +371,24 @@ public class SaverView extends FrameLayout {
                 o.inPreferredConfig = Bitmap.Config.RGB_565;
                 final Bitmap bm = BitmapFactory.decodeStream(is, null, o);
                 if (bm == null) return;
+                final int dark = HomeTheme.washFor(bm);
                 h.post(() -> {
                     if (!running) {
                         bm.recycle();
                         return;
                     }
                     currentWall = bm;
+                    wash.setBackground(HomeTheme.bottomWash(dark));
+                    final ImageView old = wall;
+                    wall = wallBack;
+                    wallBack = old;
                     wall.animate().cancel();
+                    old.animate().cancel();
                     wall.setImageBitmap(bm);
                     wall.setAlpha(0f);
-                    wall.animate().alpha(WALL_ALPHA).setDuration(1200).start();
+                    wall.animate().alpha(wallAlpha()).setDuration(2000).withEndAction(null).start();
+                    old.animate().alpha(0f).setDuration(2000)
+                            .withEndAction(() -> old.setImageDrawable(null)).start();
                     drift();
                     h.removeCallbacks(creditFade);
                     credit.animate().cancel();
@@ -387,14 +429,22 @@ public class SaverView extends FrameLayout {
      */
     private void fetchInfo() {
         new Thread(() -> {
-            final String body = Net.text(getContext().getString(R.string.ha_json_url),
-                    2500, 3500, Net.MAX_JSON_BYTES);
-            if (body == null) return;
+            final long[] age = new long[1];
+            String got = Net.text(getContext().getString(R.string.ha_json_url),
+                    2500, 3500, Net.MAX_JSON_BYTES, age);
+            long at = android.os.SystemClock.elapsedRealtime();
+            if (got != null) {
+                raw = got;
+                rawAge = age[0];
+                rawAt = at;
+            }
+            if (raw == null) return;
             try {
-                final JSONObject j = new JSONObject(body);
+                // Not answering: the same figures, that much older, so they dim in time.
+                final JSONObject j = Snapshot.aged(raw, rawAge + (at - rawAt) / 1000);
                 final JSONObject ages = j.optJSONObject("ages");
                 final String line = weatherLine(j);
-                final String nextEvent = clean(j.optString("next", ""));
+                final String nextEvent = Times.cleanCalendar(clean(j.optString("next", "")));
                 final String cond = j.optString("condition", "");
                 final boolean fx = getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
                         .getBoolean("weather_fx", true);
@@ -424,12 +474,12 @@ public class SaverView extends FrameLayout {
         StringBuilder w = new StringBuilder();
         if (!t.isEmpty()) w.append(t).append("\u00B0");
         if (!cond.isEmpty()) {
-            if (w.length() > 0) w.append("  \u00B7  ");
+            if (w.length() > 0) w.append(' ');   // "22\u00B0 Rainy", as Home says it
             w.append(cond);
         }
         if (!inside.isEmpty()) {
             if (w.length() > 0) w.append("  \u00B7  ");
-            w.append(Times.kw(inside)).append("\u00B0 inside");
+            w.append(Times.deg(inside)).append("\u00B0 inside");
         }
         return w.toString();
     }
@@ -449,7 +499,8 @@ public class SaverView extends FrameLayout {
             boolean stale = Times.stale(age(ages, "battery"));
             batteryValue.setText(Math.round(soc) + "%");
             batteryMark.setImageResource(state == Batteries.CHARGING && !stale
-                    ? R.drawable.ic_battery_charging : R.drawable.ic_battery);
+                    ? R.drawable.ic_battery_charging : R.drawable.ic_battery_level);
+            batteryMark.setImageLevel(Batteries.level(soc));
             batteryMark.setImageTintList(ColorStateList.valueOf(
                     stale ? Batteries.GREY : Batteries.color(state)));
             batteryItem.setAlpha(stale ? HomeTheme.STALE : 1f);

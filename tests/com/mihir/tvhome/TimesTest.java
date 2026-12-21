@@ -87,6 +87,8 @@ public final class TimesTest {
         expect("typed midnight", "12:00 AM", Times.wallClock("12:00am", false));
         expect("bare time left alone", "Dinner 18:30", Times.wallClock("Dinner 18:30", false));
         expect("calendar whitespace", "Bins tonight", Times.cleanCalendar("  Bins   tonight "));
+        expect("calendar all day", "Next: All day \u00B7 Lottie holidays",
+                Times.cleanCalendar("Next: All day  Lottie holidays"));
         expect("calendar empty", "", Times.cleanCalendar(null));
 
         long now = 1_800_000_000L;
@@ -108,6 +110,9 @@ public final class TimesTest {
         expect("kw rounding", "2.7", Times.kw("2.708"));
         expect("kw rounding up", "1.2", Times.kw("1.196"));
         expect("kw keeps one dp", "1.4", Times.kw("1.4"));
+        expect("a whole degree", "24", Times.deg("24.0"));
+        expect("half a degree", "24.5", Times.deg("24.5"));
+        expect("no reading", "", Times.deg(""));
         expect("kw passthrough", "", Times.kw(""));
 
         expect("fresh at 15 min", "false", String.valueOf(Times.stale(900)));

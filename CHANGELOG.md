@@ -3,6 +3,54 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.11 — unreleased
+
+### Added
+- **Card pictures are composed, not cropped.** Each Now card's artwork is built off-thread into one
+  card-shaped image: the picture at the right, framed on the faces in it (Android's own detector),
+  melting into a dark tone of its own colours under the words. Stills are decoded at full size first,
+  so they are sharper than the half-size ones they replace.
+- **Minutes left** in a live programme's last hour: "Fox League · until 10:00 · 32 min left".
+- **The battery mark fills to its charge** on Home and the screensaver.
+- **Rain has depth:** far streaks are thin, short and slow, near ones the reverse.
+- **The screensaver dims from 22:00 to 06:00**, painting and type both. Settings can turn it off.
+- **Settings:** every row has a mark, says what it does, and shows its value at the right, switches as
+  a lit or dark pill. New rows: Wallpaper (OK for the next photo, seen behind the sheet), Main row
+  (puts the apps back, on a second OK), Screensaver after 3, 5, 10 or 20 minutes, Start screensaver
+  and Dim at night. The version is under the title.
+
+### Changed
+- The shade under the clock, the dock and the screensaver's words is the picture's own colour taken
+  nearly to black, not plain black. The status marks are larger and the date a weight heavier.
+- Screensaver paintings dissolve into each other instead of through black, and drift for the whole
+  ten minutes at one step a second (it was four a second for two minutes, then still).
+- Whole temperatures drop the ".0", and the screensaver words the weather as Home does.
+- More air around the card's chip; long titles stop short of the picture's subject.
+- The screensaver reads Home Assistant every minute, not every five.
+
+### Fixed
+- **Check for updates opens that page**, through the action Fire OS declares for it. It guessed from
+  activity names, found none and stopped at My Fire TV.
+- **The main row could go back to its default unasked:** holding OK on the gear reset it. That
+  shortcut is gone; the reset is a row in Settings. The row and the hidden apps also have a file of
+  their own, saved at once, instead of sharing one rewritten with every Home Assistant snapshot.
+- Closing Settings returns the cursor to the gear, and moving an app out of the row leaves it on the
+  neighbour.
+- Home and a cold start land on the first app of the row, not on "Details".
+- `install-tv.py` reboots the TV as it says: a wrong argument was swallowed, so it never did.
+- **The Now cards were missing for five minutes after a restart:** the feed's clock counts from boot
+  and started at nought. Their pictures also load side by side now, and each card shows when its own
+  are in.
+- **One failed request no longer hides both cards** for five minutes. The cards stay and the feed is
+  asked again in 30 seconds. A picture that failed to load is retried too.
+- **A stopped Home Assistant no longer looks live.** The snapshot's ages stood still when it stopped
+  being written; the file's own age now counts, so old figures dim.
+- A channel's mark after a still was blown up and cut off, and a dark mark vanished on dark glass.
+- A finished programme leaves its card within a minute, focused or not; the progress bar moves while
+  the card is up, not only when it turns.
+- Artwork is kept between feeds instead of downloading every picture every five minutes, and the
+  snapshot is saved only when it changed.
+
 ## 1.7.10 — 2026-12-13
 
 ### Added

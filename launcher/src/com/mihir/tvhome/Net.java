@@ -34,6 +34,17 @@ final class Net {
     }
 
     static byte[] bytes(String url, int connectMs, int readMs, int cap) {
+        return bytes(url, connectMs, readMs, cap, null);
+    }
+
+    /** As {@link #text}, and {@code ageSec[0]} becomes the file's age by the server's own clock
+     *  (Date less Last-Modified), so the TV's clock never comes into it; 0 if it does not say. */
+    static String text(String url, int connectMs, int readMs, int cap, long[] ageSec) {
+        byte[] b = bytes(url, connectMs, readMs, cap, ageSec);
+        return b == null ? null : new String(b, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static byte[] bytes(String url, int connectMs, int readMs, int cap, long[] ageSec) {
         HttpURLConnection c = null;
         try {
             URL u = new URL(url);
@@ -42,7 +53,13 @@ final class Net {
             c = (HttpURLConnection) u.openConnection();
             c.setConnectTimeout(connectMs);
             c.setReadTimeout(readMs);
-            try (InputStream is = c.getInputStream()) { return read(is, cap); }
+            try (InputStream is = c.getInputStream()) {
+                if (ageSec != null) {
+                    long date = c.getHeaderFieldDate("Date", 0), mod = c.getLastModified();
+                    ageSec[0] = date > 0 && mod > 0 ? Math.max(0, (date - mod) / 1000) : 0;
+                }
+                return read(is, cap);
+            }
         } catch (Throwable t) {
             return null;
         } finally {

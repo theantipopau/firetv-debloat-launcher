@@ -6,6 +6,7 @@ public final class CardsTest {
 
     public static void main(String[] args) {
         gridDraw();
+        nowCard();
         car();
         artworkOrder();
         binsWording();
@@ -151,6 +152,18 @@ public final class CardsTest {
         eq("charging is green", 0xFF34C759, Cards.carColor("10", true));
         eq("low is amber", 0xFFFF9F0A, Cards.carColor("18", false));
         eq("otherwise white", 0xE6FFFFFF, Cards.carColor("60", false));
+    }
+
+    private static void nowCard() {
+        eq("no face: a third down", 0.3f * 400, (float) Cards.cropTop(720, 320, -1f));
+        eq("a high face stops at the top", 0f, (float) Cards.cropTop(720, 320, 0.1f));
+        eq("a low face stops at the foot", 400f, (float) Cards.cropTop(720, 320, 0.95f));
+        eq("a face sits two fifths in", 232f, (float) Cards.cropTop(720, 320, 0.5f));
+        eq("nothing to spare", 0f, (float) Cards.cropTop(300, 320, 0.5f));
+        eq("minutes left round up", "24 min left", Cards.timeLeft(10_000 + 23 * 60 + 1, 10_000));
+        eq("the whole last hour", "60 min left", Cards.timeLeft(13_600, 10_000));
+        eq("not before it", "", Cards.timeLeft(13_661, 10_000));
+        eq("not once it is over", "", Cards.timeLeft(10_000, 10_000));
     }
 
     private static void gridDraw() {

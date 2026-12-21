@@ -20,6 +20,11 @@ final class Batteries {
 
     static final int GREY = 0xFF8E8E93;
 
+    /** Drawable level for ic_battery_level: its body spans 8% to 92% of the icon's box. */
+    static int level(double soc) {
+        return (int) Math.round(833 + Math.max(0, Math.min(100, soc)) * 83.34);
+    }
+
     private Batteries() { }
 
     /**

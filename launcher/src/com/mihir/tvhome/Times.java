@@ -36,6 +36,7 @@ final class Times {
         if (s == null) return "";
         return s.replaceAll("\\[[^\\]]*\\]", " ")
                 .replaceAll("\\s+", " ")
+                .replaceFirst("(?i)\\ball day (?=\\w)", "All day \u00B7 ")
                 .trim();
     }
 
@@ -150,6 +151,12 @@ final class Times {
         } catch (RuntimeException e) {
             return raw == null ? "" : raw.trim();
         }
+    }
+
+    /** A temperature as people say it: "24" for 24.0, "24.5" when there is a half to report. */
+    static String deg(String raw) {
+        String s = kw(raw);
+        return s.endsWith(".0") ? s.substring(0, s.length() - 2) : s;
     }
 
     /** Whether a value is stale enough to be shown dimmed: 15 minutes since its entity changed. */

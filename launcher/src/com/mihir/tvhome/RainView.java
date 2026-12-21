@@ -13,7 +13,10 @@ import android.view.View;
  */
 final class RainView extends View {
     /** Streak brightness: each streak gets one of these, so a frame is three draw calls. */
-    private static final int[] BANDS = {50, 78, 105};
+    private static final int[] BANDS = {46, 78, 110};
+    /** The same three bands as distance: far rain is thin, short and slow, near rain the reverse. */
+    private static final float[] WIDTH = {0.8f, 1.3f, 2f}, REACH = {0.55f, 0.9f, 1.35f};
+    private final float density;
     private final Paint paint = new Paint();
     private final java.util.Random rng = new java.util.Random();
     private float[] x = new float[0], y = new float[0], speed = new float[0], len = new float[0];
@@ -29,7 +32,7 @@ final class RainView extends View {
         setClickable(false);
         setFocusable(false);
         setWillNotDraw(false);
-        paint.setStrokeWidth(2f * c.getResources().getDisplayMetrics().density);
+        density = c.getResources().getDisplayMetrics().density;
         paint.setColor(0xFFDCE8FF);
         setVisibility(GONE);
     }
@@ -56,8 +59,9 @@ final class RainView extends View {
         for (int i = 0; i < count; i++) {
             x[i] = rng.nextFloat();
             y[i] = rng.nextFloat();
-            speed[i] = (0.9f + rng.nextFloat() * 0.9f);            // screens per second
-            len[i] = (14f + rng.nextFloat() * 22f) * d;
+            float near = REACH[i % BANDS.length];
+            speed[i] = (0.9f + rng.nextFloat() * 0.6f) * (0.5f + near * 0.6f);   // screens per second
+            len[i] = (16f + rng.nextFloat() * 14f) * d * near;
         }
         last = SystemClock.uptimeMillis();
         setVisibility(VISIBLE);
@@ -93,6 +97,7 @@ final class RainView extends View {
         }
         for (int b = 0; b < BANDS.length; b++) {
             paint.setAlpha(BANDS[b]);
+            paint.setStrokeWidth(WIDTH[b] * density);
             canvas.drawLines(pts[b], 0, n[b], paint);
         }
         if (storm && now >= nextFlash) {

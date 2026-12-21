@@ -16,6 +16,8 @@ import os
 import sys
 import time
 
+from adb_shell.exceptions import TcpTimeoutException
+
 PKG = "com.mihir.tvhome"
 SERVICE = f"{PKG}/{PKG}.HomeKeyService"
 
@@ -54,7 +56,7 @@ def wait_home(tv, minutes=4):
     try:
         time.sleep(20)   # the accessibility service binds a little after boot completes
         dev.shell("input keyevent HOME")
-        time.sleep(6)
+        time.sleep(15)   # Android holds our start back five seconds after Home; just booted, longer
         bound = "label=Home" in dev.shell("dumpsys accessibility")
         focus = dev.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'")
         ours = PKG + "/" in focus
@@ -113,8 +115,8 @@ def main():
             return
         print("\nRebooting so the Home-key service re-attaches...")
         try:
-            dev.shell("reboot", timeout=10)
-        except Exception:
+            dev.reboot(read_timeout_s=5)
+        except (OSError, TcpTimeoutException):
             pass   # the connection dies with the TV; that is the reboot
         time.sleep(5)
     finally:
