@@ -184,6 +184,20 @@ final class Cards {
         }
     }
 
+    /** The top of a crop window: a third of the spare height down (heads, not knees), or with the
+     *  faces two fifths into it when there are any ({@code faceY} is 0..1, negative for none). */
+    static int cropTop(int height, int window, float faceY) {
+        int spare = Math.max(0, height - window);
+        float top = faceY < 0 ? spare * 0.3f : faceY * height - window * 0.4f;
+        return Math.round(Math.max(0, Math.min(spare, top)));
+    }
+
+    /** "24 min left" for the last hour of a live programme, otherwise nothing. */
+    static String timeLeft(long until, long now) {
+        long min = (until - now + 59) / 60;
+        return until <= now || min > 60 ? "" : min + " min left";
+    }
+
     /** "53%", and "53% \u26A1" while it charges. */
     static String carLabel(String raw, boolean charging) {
         String pct = carPercent(raw);
@@ -216,6 +230,9 @@ final class Cards {
     private static String leftText(String span) {
         String l = span.toLowerCase(Locale.US);
         if (l.startsWith("unknown") || l.startsWith("unavailable")) return "";
+        // Days away is not a forecast: it is a cloud over the panels for a minute.
+        String h = unit(span, "h");
+        if (!unit(span, "d").isEmpty() || (!h.isEmpty() && h.length() < 6 && Integer.parseInt(h) >= 24)) return "";
         // The old template stripped "Lasts "; if a sensor still sends it, keep the sentence form.
         if (l.startsWith("lasts ")) return span.substring(6).trim() + " left";
         // A state with no figure in it ("Idle") is not a span: "Battery idle", never "Idle left".

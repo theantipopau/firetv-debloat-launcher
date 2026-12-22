@@ -243,7 +243,7 @@ public class HomeKeyService extends AccessibilityService {
      */
     private void loadDock() {
         List<String> order = new ArrayList<>();
-        String saved = getSharedPreferences("launcher", MODE_PRIVATE).getString("dock_order", null);
+        String saved = MainActivity.layoutPrefs(this).getString("dock_order", null);
         if (saved != null) {
             for (String s : saved.split(",")) if (!s.isEmpty()) order.add(s);
         } else {

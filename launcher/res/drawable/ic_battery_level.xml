@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The battery mark filled to its charge: set the level with Batteries.level(soc). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_battery_ghost" />
+    <item>
+        <clip
+            android:clipOrientation="vertical"
+            android:drawable="@drawable/ic_battery"
+            android:gravity="bottom" />
+    </item>
+</layer-list>

@@ -219,13 +219,12 @@ public class MainActivity extends Activity {
     private static final int HA_ALERT = 0xFFFFC857;
     private static final int HA_LABEL = 0x99FFFFFF;
     private FrameLayout settingsPage;
-    private static final long IDLE_MS = 3 * 60 * 1000;
     private final Runnable idle = () -> {
         if (hasWindowFocus() && inputsPopup == null) startActivity(new Intent(this, ClockSaverActivity.class));
     };
     private void kickIdle() {
         handler.removeCallbacks(idle);
-        handler.postDelayed(idle, IDLE_MS);
+        handler.postDelayed(idle, saverMinutes() * 60_000L);
     }
     /** Focus ticks, from Settings; read once per resume. */
     private boolean soundsOn = true;
@@ -234,15 +233,20 @@ public class MainActivity extends Activity {
     private FrameLayout launchVeil;
     private String familyName, deviceName;
     /** When the Plex keep/new feeds last ran; their clock is five minutes, not the panel's. */
-    private long lastFeedAt;
+    private static final long FEED_MS = 5 * 60 * 1000L;
+    /** Due at once. From 0 it was due five minutes after boot, so a restart showed no cards. */
+    private long lastFeedAt = -FEED_MS;
     /** One HA fetch at a time: a slow response must never land on a newer snapshot. */
     private boolean haInFlight;
     private long haRequestSeq, haAppliedSeq;
+    /** The last snapshot that arrived, how old its file was, and when (elapsedRealtime). */
+    private volatile String haRaw;
+    private volatile long haRawAge, haRawAt;
     private final Runnable haPoll = new Runnable() {
         @Override public void run() {
             fetchHa();
             long now = SystemClock.elapsedRealtime();
-            if (now - lastFeedAt >= 5 * 60 * 1000L) {
+            if (now - lastFeedAt >= FEED_MS) {
                 lastFeedAt = now;
                 fetchNow();
                 fetchKeep();
@@ -622,86 +626,16 @@ public class MainActivity extends Activity {
         if (!launch(i) && !launch(new Intent(Settings.ACTION_WIFI_SETTINGS))) openFullSettings();
     }
 
-    /**
-     * The settings packages Fire OS has shipped, newest first. `com.amazon.tv.settings` is Fire OS 6.
-     */
-    private static final String[] SETTINGS_PACKAGES =
-            {"com.amazon.tv.settings.v2", "com.amazon.tv.settings"};
-    /**
-     * Names that mean the software update screen, best first. Each has to say what it updates: a bare
-     * "update" or "ota" also matches Amazon's app and channel update pages, and a Check for updates
-     * row that opened one of those would be worse than one that opened nothing.
-     */
-    private static final String[] UPDATE_PAGES = {
-            "systemupdate", "systemota", "softwareupdate", "softwareota",
-            "firmwareupdate", "firmwareota", "deviceupdate", "deviceota"};
-    /** Where the update check lives on a build that names no update page of its own. */
-    private static final String ABOUT_PAGE = "about";
-    /** Words that make an "update" page something else: apps, channels, the settings HUD. */
-    private static final String[] NOT_UPDATE = {"app", "channel", "hud", "launcher", "widget", "content"};
+    /** Settings > My Fire TV > About > Check for updates, then the nearest pages above it. */
+    private static final String[] UPDATE_ACTIONS = {
+            "com.amazon.device.settings.about.action.CHECK_FOR_UPDATES",
+            "com.amazon.device.settings.action.ABOUT",
+            "android.settings.DEVICE_INFO_SETTINGS"};
 
-    /**
-     * How good a candidate page is: 0-7 for the update screen's own names, 8 for About, -1 for a page
-     * that merely shares the word "update". Lower is better, so the best declared name wins rather
-     * than the first one found.
-     */
-    private int updatePageRank(String simple) {
-        for (String no : NOT_UPDATE) if (simple.contains(no)) return -1;
-        for (int i = 0; i < UPDATE_PAGES.length; i++) if (simple.contains(UPDATE_PAGES[i])) return i;
-        return simple.contains(ABOUT_PAGE) ? UPDATE_PAGES.length : -1;
-    }
-
-    /**
-     * Settings > My Fire TV > About > Check for updates, as close as Fire OS allows a third-party
-     * launcher to get. No public intent reaches that page and its activity names move between builds,
-     * so the settings package is asked what it declares and the best name is opened. Every page that
-     * mentions update, ota or about is logged under "TvHome" - and so is the winner - so whichever
-     * page a given TV has can be pinned from logcat without another build.
-     *
-     * When this build names none, My Fire TV opens (the page About sits on), and only then Amazon's
-     * settings grid. A page the TV refuses to start costs nothing: the refusal is caught by
-     * {@link #launch} and the fallbacks take over.
-     */
+    /** CLEAR_TASK: Settings left open on another page would otherwise come forward as it was. */
     private void openSystemUpdate() {
-        PackageManager pm = getPackageManager();
-        ActivityInfo best = null;
-        int bestRank = Integer.MAX_VALUE;
-        for (String pkg : SETTINGS_PACKAGES) {
-            ActivityInfo[] activities;
-            try {
-                activities = pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES).activities;
-            } catch (Exception e) {
-                Log.i("TvHome", "update: no activities from " + pkg + " (" + e.getClass().getSimpleName() + ")");
-                continue;
-            }
-            if (activities == null) continue;
-            for (ActivityInfo ai : activities) {
-                if (ai.name == null) continue;
-                String full = ai.name.toLowerCase(Locale.US);
-                if (!full.contains("update") && !full.contains("ota") && !full.contains("about")) continue;
-                String simple = full.substring(full.lastIndexOf('.') + 1);
-                int rank = updatePageRank(simple);
-                Log.i("TvHome", "update: saw " + ai.name + " rank " + rank
-                        + (ai.exported ? " exported" : " private"));
-                if (rank >= 0 && rank < bestRank) {
-                    bestRank = rank;
-                    best = ai;
-                }
-            }
-        }
-        if (best != null) {
-            Log.i("TvHome", "update: opening " + best.packageName + "/" + best.name);
-            if (launch(new Intent().setComponent(new ComponentName(best.packageName, best.name)))) return;
-            Log.i("TvHome", "update: the TV refused it, falling back");
-        } else {
-            Log.i("TvHome", "update: Amazon's settings names no update or About page");
-        }
-        if (launch(new Intent().setComponent(new ComponentName("com.amazon.tv.settings.v2",
-                "com.amazon.tv.settings.v2.tv.device.DeviceActivity")))) {
-            Log.i("TvHome", "update: opened My Fire TV");
-            return;
-        }
-        Log.i("TvHome", "update: opened the settings grid");
+        for (String action : UPDATE_ACTIONS)
+            if (launch(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))) return;
         openFullSettings();
     }
 
@@ -800,7 +734,7 @@ public class MainActivity extends Activity {
         clock.setIncludeFontPadding(false);
         clock.setShadowLayer(dp(8), 0, dp(1), 0x80000000);
         statusBlock.addView(clock);
-        dateLine = text(18, "sans-serif", 0xB3FFFFFF);
+        dateLine = text(18, "sans-serif-medium", 0xCCFFFFFF);
         dateLine.setSingleLine(true);
         dateLine.setIncludeFontPadding(false);
         dateLine.setShadowLayer(dp(8), 0, dp(1), 0x80000000);
@@ -965,14 +899,6 @@ public class MainActivity extends Activity {
         actionApps = chip(R.drawable.ic_apps, () -> "All apps", v -> showAllApps());
         row.addView(actionApps, llp(-2, dp(HomeTheme.ACTION_SIZE), 0, 0, dp(HomeTheme.ACTION_GAP), 0));
         actionSettings = chip(R.drawable.ic_settings, () -> "Settings", v -> showSettings());
-        actionSettings.setOnLongClickListener(v -> {
-            getSharedPreferences("launcher", MODE_PRIVATE).edit()
-                    .remove("hidden").remove("dock_order").apply();
-            android.widget.Toast.makeText(this, "Hidden apps and main row reset",
-                    android.widget.Toast.LENGTH_SHORT).show();
-            buildApps();
-            return true;
-        });
         row.addView(actionSettings, llp(-2, dp(HomeTheme.ACTION_SIZE), 0, 0, 0, 0));
         return row;
     }
@@ -1057,7 +983,7 @@ public class MainActivity extends Activity {
     private static final class NowPane {
         FrameLayout root;
         ImageView art, badge;
-        View scrim, words, bar, barFill;
+        View words, bar, barFill;
         TextView source, title, meta;
     }
 
@@ -1067,8 +993,8 @@ public class MainActivity extends Activity {
     private static final long NOW_FADE_MS = HomeTheme.MS_FADE;
     /** How many frames each card rotates: the guide's next few live events, Plex's newest few titles. */
     private static final int LIVE_MAX = 10, PLEX_MAX = 10;
-    /** Card art fills the 425x96dp card; the feed's 720x405 stills fit whole, a 1080p one is cut down. */
-    private static final long NOW_PIXELS = 300_000;
+    /** Card art is decoded whole (1280x720 stills, 960x1440 posters), composed small, then let go. */
+    private static final long NOW_PIXELS = 1_500_000;
 
     /**
      * One rotating card. Home shows two of them side by side - live on the left, new on Plex on the
@@ -1080,7 +1006,7 @@ public class MainActivity extends Activity {
         final FrameLayout root;
         final NowPane[] panes = new NowPane[2];
         final List<Feed.Item> items = new ArrayList<>();
-        final List<Bitmap> images = new ArrayList<>(), logos = new ArrayList<>(), badges = new ArrayList<>();
+        final List<Bitmap> images = new ArrayList<>(), badges = new ArrayList<>();
         int front, cur;
         String sig = "";
         final Runnable tick = this::advance;
@@ -1092,13 +1018,6 @@ public class MainActivity extends Activity {
 
         boolean showing() {
             return root.getVisibility() == View.VISIBLE && !items.isEmpty();
-        }
-
-        /** The item's full-bleed still, or null when the guide says it is a channel mark. */
-        Bitmap still(int i) {
-            if (i < 0 || i >= items.size() || i >= images.size()) return null;
-            Bitmap img = images.get(i);
-            return img != null && items.get(i).isStill() ? img : null;
         }
 
         void advance() {
@@ -1157,35 +1076,59 @@ public class MainActivity extends Activity {
             openItem(it);
         }
 
+        /** What moves with the clock: the elapsed bar and, in the last hour, the minutes left. */
+        private void showTime(NowPane p, Feed.Item it, boolean badged) {
+            long now = System.currentTimeMillis() / 1000L;
+            // The live programme's elapsed share: a 2dp capsule inside the bottom edge. A card
+            // with no start and end (every Plex card) keeps it hidden.
+            double prog = it.liveProgress(now);
+            int cardW = root.getWidth() > 0 ? root.getWidth() : dp(HomeTheme.NOW_W);
+            int w = Math.round((float) ((cardW - 2 * dp(HomeTheme.NOW_PAD)) * prog));
+            if (p.barFill.getLayoutParams().width != w) {
+                p.barFill.getLayoutParams().width = w;
+                p.barFill.requestLayout();
+            }
+            p.bar.setVisibility(prog > 0 && prog < 1 ? View.VISIBLE : View.GONE);
+            String meta = nowMeta(it);
+            if (badged && !it.channel.isEmpty() && meta.startsWith(it.channel))
+                meta = meta.substring(it.channel.length()).replaceFirst("^\\s*\u00B7\\s*", "\u00B7 ");
+            String left = it.live() ? Cards.timeLeft(it.until, now) : "";
+            if (!left.isEmpty()) meta += (meta.isEmpty() ? "" : " \u00B7 ") + left;
+            if (!meta.contentEquals(p.meta.getText())) p.meta.setText(meta);
+            p.meta.setVisibility(meta.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        /** Once a minute: a finished programme leaves, focused or not (OK on it would do nothing). */
+        void minute() {
+            if (!showing()) return;
+            if (!expired(items.get(cur))) {
+                showTime(panes[front], items.get(cur), panes[front].badge.getVisibility() == View.VISIBLE);
+                return;
+            }
+            int next = nextFrame();
+            if (next >= 0) render(next);
+            else hideDeck(this);
+        }
+
         /** One card-sized crossfade: two panes, so there is never a blank frame between items. */
         void render(int i) {
             if (i < 0 || i >= items.size()) return;
             int back = 1 - front;
             NowPane p = panes[back], out = panes[front];
             Feed.Item it = items.get(i);
-            Bitmap logo = logos.get(i), img = images.get(i);
             Bitmap badge = i < badges.size() ? badges.get(i) : null;
-            // A still fills the card even when it carries transparency: treating every alpha
-            // image as a logo left a small mark stuck in a corner of the card. `artfit` is the
-            // guide's own word for a channel logo, so that is what decides containment now.
-            boolean still = img != null && it.isStill();
-            Bitmap art = still ? img : (logo != null ? logo : img);
-            p.art.setImageBitmap(art);
+            // Already card-shaped, whatever the feed sent: see CardArt.
+            p.art.setImageBitmap(images.get(i));
             // A pane left pushed-in by focus must come back at its own size.
             p.art.animate().cancel();
             p.art.setScaleX(1f);
             p.art.setScaleY(1f);
-            // A live card with no still falls back to the channel's mark: keep it faint, so it reads
-            // as a watermark on the glass instead of a bright plate beside the words.
-            p.art.setImageAlpha(still || !it.live() ? 255 : 90);
-            p.art.setScaleType(still ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+            boolean still = it.isStill();
             int cardW = root.getWidth() > 0 ? root.getWidth() : dp(HomeTheme.NOW_W);
-            int markLeft = cardW - dp(HomeTheme.NOW_MARK_W);
-            p.art.setPadding(still ? 0 : markLeft, still ? 0 : dp(14), still ? 0 : dp(16), still ? 0 : dp(14));
-            p.scrim.setVisibility(still ? View.VISIBLE : View.GONE);
-            // Over a still the words may run on; beside a contained mark they stop short of it.
+            // The words stop short of the picture's subject, or of a channel's mark.
             FrameLayout.LayoutParams wlp = (FrameLayout.LayoutParams) p.words.getLayoutParams();
-            wlp.rightMargin = dp(still ? HomeTheme.NOW_PAD : HomeTheme.NOW_MARK_W);
+            int clear = still ? Math.round(cardW * 0.32f) : dp(HomeTheme.NOW_MARK_W);
+            wlp.rightMargin = clear;
             p.words.setLayoutParams(wlp);
             boolean isLive = it.live();
             // One chip names the source: LIVE for the guide, NEW ON PLEX for the marquee. It reads
@@ -1201,8 +1144,7 @@ public class MainActivity extends Activity {
             // the card's own 16sp, so the caption and the title still share one scale.
             android.graphics.Paint tp = new android.graphics.Paint();
             tp.setTypeface(Typo.semibold(MainActivity.this));
-            int titleAvail = cardW - dp(HomeTheme.NOW_PAD)
-                    - dp(still ? HomeTheme.NOW_PAD : HomeTheme.NOW_MARK_W) - dp(2);
+            int titleAvail = cardW - dp(HomeTheme.NOW_PAD) - clear - dp(2);
             float titleSp = TitleFit.size(it.title, 20f, 16f, titleAvail, (text, size) -> {
                 tp.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size,
                         getResources().getDisplayMetrics()));
@@ -1210,24 +1152,12 @@ public class MainActivity extends Activity {
             });
             p.title.setText(it.title);
             p.title.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp);
-            // The live programme's elapsed share: a 2dp capsule inside the bottom edge. A card
-            // with no start and end (every Plex card) keeps it hidden.
-            double prog = it.liveProgress(System.currentTimeMillis() / 1000L);
-            int trackW = cardW - 2 * dp(HomeTheme.NOW_PAD);
-            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) p.barFill.getLayoutParams();
-            flp.width = Math.round((float) (trackW * prog));
-            p.barFill.setLayoutParams(flp);
-            p.bar.setVisibility(prog > 0 && prog < 1 ? View.VISIBLE : View.GONE);
-            String meta = nowMeta(it);
             // A live card's channel mark stands where the channel's name was: "7AFL \u00B7 until 21:39"
             // becomes the EPG logo and the time. The name is still the fallback when the guide has no icon.
             if (isLive && badge != null) {
-                String ch = it.channel;
-                if (!ch.isEmpty() && meta.startsWith(ch))
-                    meta = meta.substring(ch.length()).replaceFirst("^\\s*\\u00B7\\s*", "\u00B7 ");
                 // A mark drawn for a white page disappears on the card's glass; those get a light
                 // plate behind them, the same treatment a light logo needs nowhere.
-                boolean plate = darkMark(badge);
+                boolean plate = CardArt.dark(badge);
                 int markH = 18;   // inside the 22dp box, 2dp of air above and below
                 int markW = Math.max(8, Math.min(104,
                         Math.round(markH * badge.getWidth() / (float) badge.getHeight())));
@@ -1244,8 +1174,7 @@ public class MainActivity extends Activity {
                 p.badge.setImageDrawable(null);
                 p.badge.setVisibility(View.GONE);
             }
-            p.meta.setText(meta);
-            p.meta.setVisibility(meta.isEmpty() ? View.GONE : View.VISIBLE);
+            showTime(p, it, isLive && badge != null);
 
             p.root.animate().cancel();
             out.root.animate().cancel();
@@ -1350,14 +1279,8 @@ public class MainActivity extends Activity {
         ImageView art = new ImageView(this);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         artFrame.addView(art, new FrameLayout.LayoutParams(-1, -1));
-        // Dark under the words, clear by two thirds across, so the still keeps its own light.
-        View scrim = new View(this);
-        scrim.setBackground(HomeTheme.horizontal(new int[]{0xE6000000, 0x8C000000, 0x00000000}));
-        scrim.setVisibility(View.GONE);
-        artFrame.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
         root.addView(artFrame, new FrameLayout.LayoutParams(-1, -1));
         p.art = art;
-        p.scrim = scrim;
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -1383,11 +1306,14 @@ public class MainActivity extends Activity {
         TextView title = text(20, "sans-serif-semibold", Color.WHITE);
         title.setLetterSpacing(HomeTheme.TITLE_TRACKING);
         title.setSingleLine(true);
+        // The font's own padding pushed the chip against the card's top edge.
+        title.setIncludeFontPadding(false);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        col.addView(title, llp(-1, -2, 0, dp(3), 0, 0));
+        col.addView(title, llp(-1, -2, 0, dp(5), 0, 0));
         TextView meta = text(Typo.CAPTION, "sans-serif", HomeTheme.TEXT_70);
         meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);   // the card's one step below the floor
         meta.setSingleLine(true);
+        meta.setIncludeFontPadding(false);
         meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout metaRow = new LinearLayout(this);
         metaRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1441,11 +1367,18 @@ public class MainActivity extends Activity {
         final String url = getString(R.string.new_json_url);
         if (url.isEmpty()) return;
         new Thread(() -> {
-            List<Feed.Item> all = Feed.parse(Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES));
+            String body = Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES);
+            List<Feed.Item> all = Feed.parse(body);
+            if (all.isEmpty() && (body == null || !body.trim().endsWith("}"))) {
+                // No answer, or half a file: keep the cards that are up and ask again shortly. This
+                // used to clear both cards until the next feed, five minutes later.
+                runOnUiThread(() -> lastFeedAt = SystemClock.elapsedRealtime() - FEED_MS + 30_000);
+                return;
+            }
             List<Feed.Item> live = new ArrayList<>(), fresh = new ArrayList<>();
             for (Feed.Item it : all) {
                 if (it.live()) {
-                    if (live.size() < LIVE_MAX) live.add(it);
+                    if (live.size() < LIVE_MAX && !expired(it)) live.add(it);
                 } else if (fresh.size() < PLEX_MAX) {   // the feed writes Plex newest first
                     fresh.add(it);
                 }
@@ -1455,55 +1388,50 @@ public class MainActivity extends Activity {
                 runOnUiThread(this::hideNow);
                 return;
             }
-            final List<Bitmap> liveArt = art(liveList), liveMarks = marks(liveList);
+            // Each card goes up as soon as its own pictures are in, not when both are.
+            long began = SystemClock.elapsedRealtime();
+            java.util.Set<String> used = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            final List<Bitmap> liveArt = art(liveList, used);
             final List<Bitmap> liveBadges = badges(liveList);
-            final List<Bitmap> freshArt = art(freshList), freshMarks = marks(freshList);
             runOnUiThread(() -> {
-                showDeck(liveDeck, liveList, liveArt, liveMarks, liveBadges);
-                showDeck(plexDeck, freshList, freshArt, freshMarks, new ArrayList<Bitmap>());
+                showDeck(liveDeck, liveList, liveArt, liveBadges);
+                wireFocus();
+            });
+            final List<Bitmap> freshArt = art(freshList, used);
+            artCache.keySet().retainAll(used);
+            Log.i("TvHome", "cards: " + used.size() + " pictures in "
+                    + (SystemClock.elapsedRealtime() - began) + "ms");
+            runOnUiThread(() -> {
+                showDeck(plexDeck, freshList, freshArt, new ArrayList<Bitmap>());
                 wireFocus();
             });
         }).start();
     }
 
-    private List<Bitmap> art(List<Feed.Item> items) {
-        List<Bitmap> out = new ArrayList<>();
-        for (Feed.Item it : items) {
-            Bitmap b = it.image.isEmpty() ? null : Net.image(it.image, 4000, 4000, 1, NOW_PIXELS);
-            out.add(b != null && it.isStill() && b.getHeight() > b.getWidth() * 0.9f ? posterCard(b) : b);
-        }
-        return out;
-    }
+    /** Composed pictures by address: a feed that changed one title fetches one picture, not twenty. */
+    private final java.util.Map<String, Bitmap> artCache = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /**
-     * A portrait still (the guide's sport posters are 960x1440) made card-shaped: cropped to the
-     * card it became a blurry band from the middle of the poster. Instead the poster's own colours,
-     * blurred and dimmed, fill the card and the whole poster stands sharp at its right end.
-     */
-    static Bitmap posterCard(Bitmap src) {
-        int h = 220, w = h * 11 / 2;   // the card's ~5.5:1
-        Bitmap out;
-        try {
-            out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
-        } catch (Throwable t) {
-            return src;
-        }
-        Canvas c = new Canvas(out);
-        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-        Bitmap fill = Blur.frost(src, 48, 24);
-        if (fill != null) c.drawBitmap(fill, null, new android.graphics.Rect(0, 0, w, h), p);
-        c.drawColor(0x33000000);   // light: the card's own scrim darkens the words' side
-        int pw = Math.round(h * src.getWidth() / (float) src.getHeight());
-        c.drawBitmap(src, null, new android.graphics.Rect(w - pw, 0, w, h), p);
-        return out;
-    }
-
-    private List<Bitmap> marks(List<Feed.Item> items) {
-        List<Bitmap> out = new ArrayList<>();
-        for (Feed.Item it : items)
-            out.add(it.logo.isEmpty() ? null
-                    : Net.image(it.logo, 4000, 4000, 1, NOW_PIXELS));
-        return out;
+    private List<Bitmap> art(List<Feed.Item> items, java.util.Set<String> used) {
+        // Side by side: one at a time, a cold start waited on every picture in the feed.
+        Bitmap[] out = new Bitmap[items.size()];
+        java.util.stream.IntStream.range(0, out.length).parallel().forEach(i -> {
+            Feed.Item it = items.get(i);
+            boolean mark = !it.isStill() || it.image.isEmpty();
+            String url = mark && !it.logo.isEmpty() ? it.logo : it.image;
+            String key = mark + url;
+            used.add(key);
+            Bitmap b = artCache.get(key);
+            if (b == null && !url.isEmpty()) {
+                Bitmap raw = Net.image(url, 4000, 4000, 1, NOW_PIXELS);
+                if (raw != null) {
+                    b = CardArt.compose(raw, mark);
+                    raw.recycle();
+                }
+                if (b != null) artCache.put(key, b);
+            }
+            out[i] = b;
+        });
+        return Arrays.asList(out);
     }
 
     /** Channel marks for the caption line: EPG icons are a couple of hundred pixels wide. */
@@ -1551,40 +1479,16 @@ public class MainActivity extends Activity {
         return g;
     }
 
-    /**
-     * True when a mark's own pixels are too dark to read on the card's glass. Only opaque pixels
-     * are sampled, every third one in each direction: a transparent surround must not brighten a
-     * dark logo, and a 250x150 icon costs about four thousand reads.
-     */
-    private static boolean darkMark(Bitmap b) {
-        long sum = 0;
-        int n = 0;
-        for (int y = 0; y < b.getHeight(); y += 3) {
-            for (int x = 0; x < b.getWidth(); x += 3) {
-                int c = b.getPixel(x, y);
-                if ((c >>> 24) < 40) continue;
-                sum += (299 * ((c >> 16) & 255) + 587 * ((c >> 8) & 255) + 114 * (c & 255)) / 1000;
-                n++;
-            }
-        }
-        return n > 0 && sum / n < 110;   // under ~43% brightness
-    }
-
     /** One deck at a time; an unchanged list keeps the frame that is already showing. */
-    private void showDeck(Deck deck, List<Feed.Item> items, List<Bitmap> imgs, List<Bitmap> marks,
+    private void showDeck(Deck deck, List<Feed.Item> items, List<Bitmap> imgs,
                           List<Bitmap> badges) {
         if (deck == null) return;
         if (items.isEmpty()) {
-            deck.sig = "";
-            deck.items.clear();
-            deck.images.clear();
-            deck.logos.clear();
-            deck.badges.clear();
-            handler.removeCallbacks(deck.tick);
-            deck.root.setVisibility(View.GONE);
+            hideDeck(deck);
             return;
         }
         StringBuilder sb = new StringBuilder();
+        for (Bitmap b : imgs) sb.append(b == null ? '0' : '1');   // a late picture is a change too
         for (Feed.Item it : items) {
             sb.append(it.title).append('|').append(it.sub).append('|')
                     .append(it.start).append('|').append(it.image).append('|')
@@ -1602,8 +1506,6 @@ public class MainActivity extends Activity {
         deck.items.addAll(items);
         deck.images.clear();
         deck.images.addAll(imgs);
-        deck.logos.clear();
-        deck.logos.addAll(marks);
         deck.badges.clear();
         deck.badges.addAll(badges);
         deck.front = 0;
@@ -1659,16 +1561,20 @@ public class MainActivity extends Activity {
     }
 
     private void hideNow() {
-        for (Deck d : decks()) {
-            if (d == null) continue;
-            d.sig = "";
-            d.items.clear();
-            d.images.clear();
-            d.logos.clear();
-            d.badges.clear();
-            handler.removeCallbacks(d.tick);
-            d.root.setVisibility(View.GONE);
-        }
+        for (Deck d : decks()) hideDeck(d);
+    }
+
+    private void hideDeck(Deck d) {
+        d.sig = "";
+        d.items.clear();
+        d.images.clear();
+        d.badges.clear();
+        handler.removeCallbacks(d.tick);
+        boolean had = d.root.isFocused();
+        d.root.setVisibility(View.GONE);
+        // A view that goes takes the cursor with it, to the first focusable: the status block.
+        if (had && !dockCards.isEmpty()) dockCards.get(0).requestFocus();
+        wireFocus();
     }
 
     // ---------------------------------------------------------------- dock pill
@@ -2128,9 +2034,8 @@ public class MainActivity extends Activity {
     private final List<View> settingsRows = new ArrayList<>();
     /** The scrolling Settings list, so a focused row can be lifted clear of the sheet's foot. */
     private android.widget.ScrollView settingsScroll;
-    private TextView batterySignValue;
     /** The Network row's second line, kept live so the sheet does not show a stale name. */
-    private TextView settingsNetSub;
+    private TextView settingsNet;
 
     private FrameLayout buildSettingsPage() {
         FrameLayout page = new FrameLayout(this);
@@ -2157,7 +2062,7 @@ public class MainActivity extends Activity {
         title.setText("Settings");
         sheet.addView(title);
         TextView hint = text(Typo.CAPTION, "sans-serif", HomeTheme.TEXT_60);
-        hint.setText("Back returns home");
+        hint.setText((deviceName.isEmpty() ? "" : deviceName + " \u00b7 ") + "TV Home " + version());
         sheet.addView(hint, llp(-2, -2, 0, dp(2), 0, dp(18)));
         // A quiet rule marks where the fixed header ends and the scrolling list begins, so a
         // half-row at the top reads as a list edge rather than as a clipped row.
@@ -2168,31 +2073,75 @@ public class MainActivity extends Activity {
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
         settingsRows.clear();
+        settingsValues.clear();
 
         rows.addView(settingsHeader("TV and network"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
-        View netRow = settingsRow("Network", netLabel, v -> openWifiSettings());
-        settingsNetSub = (TextView) ((LinearLayout) netRow).getChildAt(1);
+        View netRow = settingsRow(isEthernet() ? R.drawable.ic_ethernet : R.drawable.ic_wifi,
+                "Network", netLabel, "", v -> openWifiSettings());
+        settingsNet = (TextView) ((ViewGroup) ((ViewGroup) netRow).getChildAt(1)).getChildAt(1);
         rows.addView(netRow);
         if (hasPassthroughInputs()) {
-            rows.addView(settingsRow("Inputs", "Switch HDMI source", v -> {
+            rows.addView(settingsRow(R.drawable.ic_aerial, "Inputs", "Switch HDMI source", "", v -> {
                 hideSettings();
                 showInputs(v);
             }));
         }
         rows.addView(settingsHeader("Home screen"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
-        rows.addView(batteryRow());
-        rows.addView(soundsRow());
-        rows.addView(motionRow());
-        rows.addView(weatherFxRow());
-        rows.addView(soundscapeRow());
-        rows.addView(settingsRow("Screen dark", "Sound keeps playing", v -> {
+        rows.addView(choiceRow(R.drawable.ic_scene, WALLPAPER_ROW, "OK for the next photo",
+                () -> (Math.max(0, wallIndex) + 1) + " of " + wallpapers.length, this::nextWallpaper));
+        rows.addView(resetRow());
+        rows.addView(choiceRow(R.drawable.ic_rain, "Weather and time of day", "Rain, dusk and night over the photo",
+                () -> onOff(fxOn), () -> {
+                    fxOn = !fxOn;
+                    savePref("weather_fx", fxOn);
+                    applyWeatherFx();
+                }));
+        rows.addView(choiceRow(R.drawable.ic_wind, "Motion", "Tilt, parallax and launch zoom",
+                () -> motionFull ? "Full" : "Reduced", () -> {
+                    motionFull = !motionFull;
+                    savePref("motion_full", motionFull);
+                    if (!motionFull && wallFront != null) {   // put the photo back before it stops following
+                        wallFront.setTranslationX(0f);
+                        wallFront.setTranslationY(0f);
+                    }
+                }));
+        rows.addView(choiceRow(R.drawable.ic_bell, "Navigation sounds", "A tick as the cursor moves",
+                () -> onOff(soundsOn), () -> {
+                    soundsOn = !soundsOn;
+                    savePref("nav_sounds", soundsOn);
+                    if (soundsOn) Clicks.select();
+                }));
+        rows.addView(choiceRow(R.drawable.ic_battery, "Battery power sign", "What a positive figure means",
+                () -> batteryPositive() ? "Charging" : "Discharging", () -> {
+                    savePref("bat_positive_charging", !batteryPositive());
+                    // Re-read the snapshot so the line changes under the cursor, not on the next poll.
+                    if (lastHa != null) applyStatus(lastHa, lastHa.optJSONObject("ages"));
+                }));
+        rows.addView(settingsHeader("Rest"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
+        rows.addView(choiceRow(R.drawable.ic_calendar, "Screensaver", "When Home sits idle",
+                () -> "After " + saverMinutes() + " min", () -> {
+                    int m = saverMinutes();
+                    getSharedPreferences("launcher", MODE_PRIVATE).edit()
+                            .putInt("saver_min", m < 5 ? 5 : m < 10 ? 10 : m < 20 ? 20 : 3).apply();
+                    kickIdle();
+                }));
+        rows.addView(settingsRow(R.drawable.ic_play, "Start screensaver", "Show the paintings now", "", v -> {
+            hideSettings();
+            startActivity(new Intent(this, ClockSaverActivity.class));
+        }));
+        rows.addView(choiceRow(R.drawable.ic_light, "Dim at night", "Screensaver, 10 pm to 6 am",
+                () -> onOff(saverDims(this)), () -> savePref("saver_dim", !saverDims(this))));
+        rows.addView(choiceRow(R.drawable.ic_wind, "Soundscape", "Background sound",
+                () -> Noise.KINDS[Soundscape.current()],
+                () -> Soundscape.play((Soundscape.current() + 1) % Noise.KINDS.length)));
+        rows.addView(settingsRow(R.drawable.ic_power, "Screen dark", "Sound keeps playing", "", v -> {
             hideSettings();
             startActivity(new Intent(this, DarkActivity.class));
         }));
         rows.addView(settingsHeader("Amazon"), llp(-1, -2, dp(16), dp(14), dp(16), dp(2)));
-        rows.addView(settingsRow("Check for updates", "Amazon's update page",
+        rows.addView(settingsRow(R.drawable.ic_home, "Check for updates", "Fire OS software", "",
                 v -> openSystemUpdate()));
-        rows.addView(settingsRow("Amazon settings", "Display, apps, device",
+        rows.addView(settingsRow(R.drawable.ic_settings, "Amazon settings", "Display, apps, device", "",
                 v -> openFullSettings()));
         // Ten rows are taller than a 1080p screen: the list scrolls under a fixed title, and the
         // ScrollView brings the focused row into view by itself.
@@ -2210,7 +2159,7 @@ public class MainActivity extends Activity {
         settingsScroll = rowsScroll;
         wireSettingsFocus();
 
-        page.addView(sheet, lp(600, -1, Gravity.CENTER, 0, dp(28), 0, dp(28)));
+        page.addView(sheet, lp(dp(540), -1, Gravity.CENTER, 0, dp(28), 0, dp(28)));
         return page;
     }
 
@@ -2223,9 +2172,9 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private View settingsRow(String label, String sub, View.OnClickListener click) {
+    /** One row: its mark, its name over a line that says what it does, and its value at the right. */
+    private View settingsRow(int icon, String label, String sub, String value, View.OnClickListener click) {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setFocusable(true);
         row.setClickable(true);
@@ -2235,18 +2184,34 @@ public class MainActivity extends Activity {
         bg.setCornerRadius(dp(12));
         bg.setColor(Color.TRANSPARENT);
         row.setBackground(bg);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(icon);
+        mark.setImageTintList(android.content.res.ColorStateList.valueOf(HomeTheme.TEXT_70));
+        row.addView(mark, llp(dp(22), dp(22), 0, 0, dp(16), 0));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
         TextView t = text(20, "sans-serif-medium", Color.WHITE);
         t.setText(label);
-        row.addView(t);
+        t.setSingleLine(true);
+        words.addView(t);
         TextView s = text(Typo.CAPTION, "sans-serif", HomeTheme.TEXT_60);
         s.setText(sub);
         s.setSingleLine(true);
         s.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        row.addView(s, llp(-1, -2, 0, dp(2), 0, 0));
+        words.addView(s, llp(-1, -2, 0, dp(2), 0, 0));
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView val = text(Typo.CAPTION, "sans-serif-medium", HomeTheme.TEXT_70);
+        val.setSingleLine(true);
+        showValue(val, value);
+        row.addView(val, llp(-2, -2, dp(16), 0, 0, 0));
+        row.setTag(val);
         row.setOnFocusChangeListener((v, has) -> {
             // A quiet fill, no outline: the hairline read as a box drawn around the row.
-            bg.setColor(has ? 0x1AFFFFFF : Color.TRANSPARENT);
-            bg.setStroke(0, Color.TRANSPARENT);
+            bg.setColor(has ? 0x2BFFFFFF : Color.TRANSPARENT);
+            mark.setImageTintList(android.content.res.ColorStateList.valueOf(has ? Color.WHITE : HomeTheme.TEXT_70));
+            // Choosing a photo needs to see it: the dark behind the sheet lifts on that row alone.
+            if (settingsPage != null) settingsPage.setBackgroundColor(
+                    has && WALLPAPER_ROW.equals(label) ? 0x26000000 : 0x9E000000);
             if (has) keepSettingsRowVisible(row);
         });
         row.setOnClickListener(click);
@@ -2254,48 +2219,88 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    /** The one preference this screen owns: which sign of the battery power means charging. */
-    private View batteryRow() {
-        boolean positive = getSharedPreferences("launcher", MODE_PRIVATE)
+    private static final String WALLPAPER_ROW = "Wallpaper";
+
+    /** On is a lit pill and Off a dark one, so a switch reads from the couch; any other value is words. */
+    private void showValue(TextView v, String value) {
+        v.setText(value);
+        boolean on = "On".equals(value), pill = on || "Off".equals(value);
+        GradientDrawable bg = null;
+        if (pill) {
+            bg = new GradientDrawable();
+            bg.setCornerRadius(dp(14));
+            bg.setColor(on ? 0xFF2E9E4F : 0x24FFFFFF);
+        }
+        v.setBackground(bg);
+        v.setPadding(dp(pill ? 12 : 0), dp(pill ? 3 : 0), dp(pill ? 12 : 0), dp(pill ? 3 : 0));
+        v.setTextColor(on ? Color.WHITE : HomeTheme.TEXT_70);
+    }
+
+    /** A row whose value OK steps through; what it shows is always read back, never assumed. */
+    private View choiceRow(int icon, String label, String sub,
+                           java.util.function.Supplier<String> value, Runnable next) {
+        View row = settingsRow(icon, label, sub, value.get(), v -> {
+            next.run();
+            showValue((TextView) v.getTag(), value.get());
+        });
+        settingsValues.add(() -> showValue((TextView) row.getTag(), value.get()));
+        return row;
+    }
+
+    /** The main row and hidden apps, back as they came. OK twice: it throws away the viewer's own order. */
+    private View resetRow() {
+        final long[] armed = new long[1];
+        return choiceRow(R.drawable.ic_apps, "Main row", "Bring back the default apps", () -> {
+            if (layoutPrefs(this).getAll().isEmpty()) return "Default";
+            return SystemClock.elapsedRealtime() < armed[0] ? "OK again to reset" : "Yours";
+        }, () -> {
+            if (layoutPrefs(this).getAll().isEmpty()) return;
+            if (SystemClock.elapsedRealtime() >= armed[0]) {
+                armed[0] = SystemClock.elapsedRealtime() + 4000;
+                handler.postDelayed(this::refreshSettingsValues, 4100);
+                return;
+            }
+            armed[0] = 0;
+            View here = getCurrentFocus();
+            layoutPrefs(this).edit().clear().commit();
+            buildApps();
+            if (here != null) here.requestFocus();   // the rebuild puts the cursor on the dock
+        });
+    }
+
+    private final List<Runnable> settingsValues = new ArrayList<>();
+
+    private void refreshSettingsValues() {
+        for (Runnable r : settingsValues) r.run();
+    }
+
+    private static String onOff(boolean on) {
+        return on ? "On" : "Off";
+    }
+
+    private void savePref(String key, boolean value) {
+        getSharedPreferences("launcher", MODE_PRIVATE).edit().putBoolean(key, value).apply();
+    }
+
+    private boolean batteryPositive() {
+        return getSharedPreferences("launcher", MODE_PRIVATE)
                 .getBoolean("bat_positive_charging", Batteries.DEFAULT_POSITIVE_IS_CHARGING);
-        LinearLayout row = (LinearLayout) settingsRow("Battery power sign",
-                positive ? "Positive = charging" : "Positive = discharging", v -> { });
-        batterySignValue = (TextView) row.getChildAt(1);
-        row.setOnClickListener(v -> {
-            boolean now = getSharedPreferences("launcher", MODE_PRIVATE)
-                    .getBoolean("bat_positive_charging", Batteries.DEFAULT_POSITIVE_IS_CHARGING);
-            getSharedPreferences("launcher", MODE_PRIVATE).edit()
-                    .putBoolean("bat_positive_charging", !now).apply();
-            batterySignValue.setText(!now ? "Positive = charging" : "Positive = discharging");
-            // Re-read the snapshot so the line changes under the cursor, not on the next poll.
-            if (lastHa != null) applyStatus(lastHa, lastHa.optJSONObject("ages"));
-        });
-        return row;
     }
 
-    /** Focus ticks on or off; on by default, as on tvOS. */
-    /** Off, Rain, Fireplace, Brown noise: OK steps through them and the sound starts at once. */
-    private View soundscapeRow() {
-        LinearLayout row = (LinearLayout) settingsRow("Soundscape", Noise.KINDS[Soundscape.current()], v -> { });
-        final TextView value = (TextView) row.getChildAt(1);
-        row.setOnClickListener(v -> {
-            int next = (Soundscape.current() + 1) % Noise.KINDS.length;
-            Soundscape.play(next);
-            value.setText(Noise.KINDS[next]);
-        });
-        return row;
+    private int saverMinutes() {
+        return getSharedPreferences("launcher", MODE_PRIVATE).getInt("saver_min", 3);
     }
 
-    private View weatherFxRow() {
-        LinearLayout row = (LinearLayout) settingsRow("Weather and time of day", fxOn ? "On" : "Off", v -> { });
-        final TextView value = (TextView) row.getChildAt(1);
-        row.setOnClickListener(v -> {
-            fxOn = !fxOn;
-            getSharedPreferences("launcher", MODE_PRIVATE).edit().putBoolean("weather_fx", fxOn).apply();
-            value.setText(fxOn ? "On" : "Off");
-            applyWeatherFx();
-        });
-        return row;
+    static boolean saverDims(Context c) {
+        return c.getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("saver_dim", true);
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return "";
+        }
     }
 
     /**
@@ -2336,44 +2341,11 @@ public class MainActivity extends Activity {
         rain.setStorm(wet && TimeOfDay.stormy(cond));
     }
 
-    private View soundsRow() {
-        LinearLayout row = (LinearLayout) settingsRow("Navigation sounds", soundsOn ? "On" : "Off", v -> { });
-        final TextView value = (TextView) row.getChildAt(1);
-        row.setOnClickListener(v -> {
-            soundsOn = !soundsOn;
-            getSharedPreferences("launcher", MODE_PRIVATE).edit().putBoolean("nav_sounds", soundsOn).apply();
-            value.setText(soundsOn ? "On" : "Off");
-            if (soundsOn) Clicks.select();
-        });
-        return row;
-    }
-
-    /**
-     * The lean, the sheen, the parallax and the launch zoom, or fades only. It exists for two
-     * reasons that agree: the Stick is bound by a 4K panel, and some people would rather the
-     * screen sat still.
-     */
-    private View motionRow() {
-        LinearLayout row = (LinearLayout) settingsRow("Motion",
-                motionFull ? "Full" : "Reduced", v -> { });
-        final TextView value = (TextView) row.getChildAt(1);
-        row.setOnClickListener(v -> {
-            motionFull = !motionFull;
-            getSharedPreferences("launcher", MODE_PRIVATE).edit()
-                    .putBoolean("motion_full", motionFull).apply();
-            value.setText(motionFull ? "Full" : "Reduced");
-            if (!motionFull && wallFront != null) {   // put the photo back before it stops following
-                wallFront.setTranslationX(0f);
-                wallFront.setTranslationY(0f);
-            }
-        });
-        return row;
-    }
-
     private void showSettings() {
         if (settingsPage == null) return;
         hideContinue();
         settingsShown = true;
+        refreshSettingsValues();
         // A list left at its foot from the last visit must greet the viewer at the top again.
         if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
         settingsPage.setVisibility(View.VISIBLE);
@@ -2439,7 +2411,7 @@ public class MainActivity extends Activity {
         settingsPage.animate().alpha(0f).setDuration(HomeTheme.MS_FOCUS).withLayer()
                 .withEndAction(() -> { if (!settingsShown) settingsPage.setVisibility(View.GONE); }).start();
         scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
-        if (statusBlock != null) statusBlock.requestFocus();
+        if (actionSettings != null) actionSettings.requestFocus();   // back to where it was opened
     }
 
     // ---------------------------------------------------------------- Home Assistant panel
@@ -2684,21 +2656,30 @@ public class MainActivity extends Activity {
         haInFlight = true;
         final long seq = ++haRequestSeq;
         new Thread(() -> {
-            String body = null;
+            long[] age = new long[1];
+            String body = Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES, age);
+            long at = SystemClock.elapsedRealtime();
+            // No answer: the last snapshot again, that much older, so its figures dim in time.
+            String use = body != null ? body : haRaw;
+            long extra = body != null ? age[0] : haRawAge + (at - haRawAt) / 1000;
             JSONObject parsed = null;
             try {
-                body = Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES);
-                if (body != null) parsed = new JSONObject(body);
-            } catch (Exception ignored) { }
+                if (use != null) parsed = Snapshot.aged(use, extra);
+            } catch (org.json.JSONException ignored) { }
             final JSONObject j = parsed;
-            final String raw = body;
             runOnUiThread(() -> {
                 haInFlight = false;
                 // A newer request, if one ever ran, wins; an old body never repaints the panel.
                 if (j == null || seq < haAppliedSeq) return;
                 haAppliedSeq = seq;
-                if (raw != null) getSharedPreferences("launcher", MODE_PRIVATE).edit()
-                        .putString("ha_json", raw).apply();   // for the Home-key cover
+                if (body != null) {
+                    // For the Home-key cover. Written only when it says something new.
+                    if (!body.equals(haRaw)) getSharedPreferences("launcher", MODE_PRIVATE).edit()
+                            .putString("ha_json", body).apply();
+                    haRaw = body;
+                    haRawAge = age[0];
+                    haRawAt = at;
+                }
                 showHa(j);
             });
         }).start();
@@ -2793,7 +2774,7 @@ public class MainActivity extends Activity {
         }
         if (!inside.isEmpty()) {
             if (weather.length() > 0) weather.append("  \u00B7  ");
-            weather.append(Times.kw(inside)).append("\u00B0 inside");
+            weather.append(Times.deg(inside)).append("\u00B0 inside");
         }
         setStatusLine(statusWeatherRow, statusWeather, weather.toString(), HomeTheme.TEXT_90,
                 Batteries.alpha(Times.staleWeather(age(ages, "temp"))));
@@ -2819,7 +2800,8 @@ public class MainActivity extends Activity {
             setStatusLine(statusBatteryRow, statusBattery, Batteries.label(name, soc),
                     HomeTheme.TEXT_90, Batteries.alpha(stale));
             statusBatteryIcon.setImageResource(state == Batteries.CHARGING && !stale
-                    ? R.drawable.ic_battery_charging : R.drawable.ic_battery);
+                    ? R.drawable.ic_battery_charging : R.drawable.ic_battery_level);
+            statusBatteryIcon.setImageLevel(Batteries.level(soc));
             tintBatteryIcon(stale ? Batteries.GREY : Batteries.color(state));
             String house = j.optString("house", "");
             boolean hasHouse = !house.isEmpty() && number(house, 0) > 0.01;
@@ -2860,10 +2842,15 @@ public class MainActivity extends Activity {
 
         String ac = j.optString("ac", "");
         String acText = "";
+        int acMark = R.drawable.ic_ac;
         if (!ac.isEmpty()) {
             String low = ac.toLowerCase(Locale.US);
             if (low.startsWith("off")) {
-                acText = "Air con off";
+                // Off is no news: the line carries the day's solar and the battery's runway instead.
+                String kwh = j.optString("energy_today", "");
+                acText = Cards.solarLine(kwh.isEmpty() ? "" : Times.kw(kwh), j.optString("battery_left", ""));
+                if (acText.isEmpty()) acText = "Air con off";
+                else acMark = R.drawable.ic_sun;
             } else {
                 String verb = low.startsWith("cool") ? "cooling"
                         : low.startsWith("heat") ? "heating"
@@ -2874,6 +2861,7 @@ public class MainActivity extends Activity {
                 acText = "Air con " + verb + (to.isEmpty() ? "" : " to " + to + "\u00B0");
             }
         }
+        ((ImageView) ((ViewGroup) statusAcRow).getChildAt(0)).setImageResource(acMark);
         setStatusLine(statusAcRow, statusAc, acText, HomeTheme.TEXT_90, Batteries.alpha(false));
 
         String bins = Cards.binsGlance(j.optString("bins", ""));
@@ -2911,7 +2899,7 @@ public class MainActivity extends Activity {
         updateEnergy(j, solar, battery, house, todayKwh, runway, ages, now);
 
         String inside = j.optString("inside", "");
-        setHaTile(0, inside.isEmpty() ? "" : Times.kw(inside) + "\u00B0", inside, ages, HA_LABELS[0]);
+        setHaTile(0, inside.isEmpty() ? "" : Times.deg(inside) + "\u00B0", inside, ages, HA_LABELS[0]);
         String ac = j.optString("ac", "");
         setHaTile(1, ac.isEmpty() ? "" : capitalise(ac), ac, ages, HA_LABELS[1]);
         // One word of value, one line of label: "Tomorrow" over "General bins", never a wrapped cell.
@@ -3812,21 +3800,36 @@ public class MainActivity extends Activity {
 
     private String pendingFocusPkg;
 
+    /**
+     * The viewer's own arrangement: the main row and the hidden apps. It has a file to itself, saved
+     * before the press is over, because "launcher" is rewritten with every Home Assistant snapshot.
+     */
+    static android.content.SharedPreferences layoutPrefs(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("layout", MODE_PRIVATE);
+        android.content.SharedPreferences old = c.getSharedPreferences("launcher", MODE_PRIVATE);
+        if (old.contains("dock_order") || old.contains("hidden")) {   // up to 1.7.10
+            boolean moved = p.edit().putString("dock_order", old.getString("dock_order", null))
+                    .putStringSet("hidden", old.getStringSet("hidden", null)).commit();
+            if (moved) old.edit().remove("dock_order").remove("hidden").commit();
+        }
+        return p;
+    }
+
     private List<String> dockOrder() {
-        String saved = getSharedPreferences("launcher", MODE_PRIVATE).getString("dock_order", null);
+        String saved = layoutPrefs(this).getString("dock_order", null);
         return saved != null ? new ArrayList<>(Arrays.asList(saved.split(","))) : new ArrayList<>(Arrays.asList(dockApps));
     }
 
     private void saveDock(List<String> order, String focusPkg) {
         StringBuilder sb = new StringBuilder();
         for (String o : order) sb.append(sb.length() == 0 ? "" : ",").append(o);
-        getSharedPreferences("launcher", MODE_PRIVATE).edit().putString("dock_order", sb.toString()).apply();
+        layoutPrefs(this).edit().putString("dock_order", sb.toString()).commit();
         pendingFocusPkg = focusPkg;
         buildApps();
     }
 
     private Set<String> userHidden() {
-        return new HashSet<>(getSharedPreferences("launcher", MODE_PRIVATE).getStringSet("hidden", new HashSet<>()));
+        return new HashSet<>(layoutPrefs(this).getStringSet("hidden", new HashSet<>()));
     }
 
     /** Long-press (hold OK) on an app: hide it, open its info page, or uninstall it. */
@@ -3847,7 +3850,10 @@ public class MainActivity extends Activity {
         if (at >= 0) {
             if (at > 0) rows.add(inputRow("Move left", () -> { Collections.swap(cur, at, at - 1); saveDock(cur, app.pkg); }));
             if (at < cur.size() - 1) rows.add(inputRow("Move right", () -> { Collections.swap(cur, at, at + 1); saveDock(cur, app.pkg); }));
-            rows.add(inputRow("Move to apps list", () -> { cur.remove(app.pkg); saveDock(cur, app.pkg); }));
+            rows.add(inputRow("Move to apps list", () -> {
+                cur.remove(app.pkg);   // the cursor stays in the row, on the neighbour
+                saveDock(cur, cur.isEmpty() ? app.pkg : cur.get(Math.min(at, cur.size() - 1)));
+            }));
         } else {
             rows.add(inputRow("Add to main row", () -> {
                 if (cur.size() >= 8) { android.widget.Toast.makeText(this, "Main row is full - move one out first", android.widget.Toast.LENGTH_LONG).show(); return; }
@@ -3858,7 +3864,7 @@ public class MainActivity extends Activity {
         rows.add(inputRow("Hide from Home", () -> {
             Set<String> h = userHidden();
             h.add(app.pkg);
-            getSharedPreferences("launcher", MODE_PRIVATE).edit().putStringSet("hidden", h).apply();
+            layoutPrefs(this).edit().putStringSet("hidden", h).commit();
             buildApps();
         }));
         rows.add(inputRow("App info", () -> openAppPage(app.pkg)));
@@ -4023,6 +4029,7 @@ public class MainActivity extends Activity {
         if (greet != null) greet.setText(Typo.hello(Times.greeting(now, zone), familyName));
         if (dateLine != null) dateLine.setText(Times.dateLine(now, zone));
         applyWeatherFx();   // the sun moves a little every minute
+        for (Deck d : decks()) d.minute();
     }
 
     /**
@@ -4131,7 +4138,7 @@ public class MainActivity extends Activity {
 
     private void setNet(String label) {
         netLabel = label;
-        if (settingsNetSub != null) settingsNetSub.setText(label);
+        if (settingsNet != null) settingsNet.setText(label);
         if (netChip == null) return;
         int icon = isEthernet() ? R.drawable.ic_ethernet : R.drawable.ic_wifi;
         netChip.setTag(icon);
@@ -4261,7 +4268,8 @@ public class MainActivity extends Activity {
         c.translate(bm.getWidth() / 2f, bm.getHeight() / 2f);
         c.scale(1 / s, 1 / s);
         c.translate(-vw / 2f, -vh / 2f);
-        GradientDrawable left = HomeTheme.leftWash(), bottom = HomeTheme.bottomWash();
+        int dark = HomeTheme.washFor(bm);
+        GradientDrawable left = HomeTheme.leftWash(dark), bottom = HomeTheme.bottomWash(dark);
         left.setDither(true);     // the photo is RGB_565: dither or the dark end bands
         bottom.setDither(true);
         left.setBounds(0, 0, vw, vh);

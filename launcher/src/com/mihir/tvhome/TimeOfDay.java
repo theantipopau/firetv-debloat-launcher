@@ -33,6 +33,11 @@ final class TimeOfDay {
     }
 
     /** Rain, pouring or a storm: the words Home Assistant's weather entity uses. */
+    /** Late enough that a resting TV should be a dim one: 22:00 to 06:00. */
+    static boolean lateNight(int hour) {
+        return hour >= 22 || hour < 6;
+    }
+
     static boolean raining(String condition) {
         if (condition == null) return false;
         String c = condition.toLowerCase(java.util.Locale.ROOT);

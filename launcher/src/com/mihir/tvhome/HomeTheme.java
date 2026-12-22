@@ -40,7 +40,7 @@ final class HomeTheme {
     /** Gap from the clock's baseline to the first line. */
     static final int CLOCK_GAP = 6;
     static final int LINE_GAP = 6;
-    static final int LINE_ICON = 14;
+    static final int LINE_ICON = 17;
     static final int LINE_ICON_GAP = 8;
     /** The whole block is one focus target; its highlight is a whisper, not a panel. */
     static final int BLOCK_RADIUS = 16;
@@ -215,12 +215,30 @@ final class HomeTheme {
 
     // ---- backdrop: two gradients, nothing else
     static GradientDrawable leftWash() {
-        return horizontal(new int[]{0x99000000, 0x33000000, 0x00000000});
+        return leftWash(0);
+    }
+
+    /** {@code dark} is the colour the wash fades to; its alpha is ignored. */
+    static GradientDrawable leftWash(int dark) {
+        int c = dark & 0xFFFFFF;
+        return horizontal(new int[]{0x99000000 | c, 0x33000000 | c, c});
+    }
+
+    /** The photo's own colour taken nearly to black: shade that belongs to the scene, not grey over it. */
+    static int washFor(android.graphics.Bitmap photo) {
+        android.graphics.Bitmap one = android.graphics.Bitmap.createScaledBitmap(
+                android.graphics.Bitmap.createScaledBitmap(photo, 16, 9, true), 1, 1, true);
+        return darken(one.getPixel(0, 0), 0.2f);
     }
 
     /** Deep enough that the dock and the card text hold up over snow, sky and surf. */
     static GradientDrawable bottomWash() {
-        return vertical(new int[]{0x00000000, 0x4D000000, 0xB3000000});
+        return bottomWash(0);
+    }
+
+    static GradientDrawable bottomWash(int dark) {
+        int c = dark & 0xFFFFFF;
+        return vertical(new int[]{c, 0x4D000000 | c, 0xB3000000 | c});
     }
 
     /**
