@@ -2842,10 +2842,15 @@ public class MainActivity extends Activity {
 
         String ac = j.optString("ac", "");
         String acText = "";
+        int acMark = R.drawable.ic_ac;
         if (!ac.isEmpty()) {
             String low = ac.toLowerCase(Locale.US);
             if (low.startsWith("off")) {
-                acText = "Air con off";
+                // Off is no news: the line carries the day's solar and the battery's runway instead.
+                String kwh = j.optString("energy_today", "");
+                acText = Cards.solarLine(kwh.isEmpty() ? "" : Times.kw(kwh), j.optString("battery_left", ""));
+                if (acText.isEmpty()) acText = "Air con off";
+                else acMark = R.drawable.ic_sun;
             } else {
                 String verb = low.startsWith("cool") ? "cooling"
                         : low.startsWith("heat") ? "heating"
@@ -2856,6 +2861,7 @@ public class MainActivity extends Activity {
                 acText = "Air con " + verb + (to.isEmpty() ? "" : " to " + to + "\u00B0");
             }
         }
+        ((ImageView) ((ViewGroup) statusAcRow).getChildAt(0)).setImageResource(acMark);
         setStatusLine(statusAcRow, statusAc, acText, HomeTheme.TEXT_90, Batteries.alpha(false));
 
         String bins = Cards.binsGlance(j.optString("bins", ""));

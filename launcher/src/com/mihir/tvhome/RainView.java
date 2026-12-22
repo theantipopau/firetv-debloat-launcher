@@ -7,20 +7,21 @@ import android.os.SystemClock;
 import android.view.View;
 
 /**
- * Rain over the wallpaper: slanted streaks falling at slightly different speeds. A few dozen lines
- * at 30 frames a second, drawn only while it is raining and the home screen is showing, so a quiet
- * day costs nothing.
+ * Rain over the wallpaper, as a camera sees it: each drop is a soft streak that fades at both ends
+ * and is as long as the drop falls in one frame, so the eye joins the frames into a fall rather
+ * than a flicker of drawn lines. Most drops are far off (thin, faint, slow) and a few are near. All
+ * share one small texture, so a frame is a few dozen tiny quads, 30 times a second, and only while
+ * it is raining and Home is showing.
  */
 final class RainView extends View {
-    /** Streak brightness: each streak gets one of these, so a frame is three draw calls. */
-    private static final int[] BANDS = {46, 78, 110};
-    /** The same three bands as distance: far rain is thin, short and slow, near rain the reverse. */
-    private static final float[] WIDTH = {0.8f, 1.3f, 2f}, REACH = {0.55f, 0.9f, 1.35f};
+    private static final float FRAME = 1 / 30f;
     private final float density;
-    private final Paint paint = new Paint();
+    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final android.graphics.RectF at = new android.graphics.RectF();
     private final java.util.Random rng = new java.util.Random();
-    private float[] x = new float[0], y = new float[0], speed = new float[0], len = new float[0];
-    private float[][] pts = new float[BANDS.length][0];
+    /** Across, down, and how near (0 far, 1 at the glass). */
+    private float[] x = new float[0], y = new float[0], near = new float[0];
+    private static android.graphics.Bitmap streak;
     private boolean on, storm;
     /** Lightning: the flash's brightness (0-1) and when the next one comes. */
     private float flash;
@@ -33,8 +34,23 @@ final class RainView extends View {
         setFocusable(false);
         setWillNotDraw(false);
         density = c.getResources().getDisplayMetrics().density;
-        paint.setColor(0xFFDCE8FF);
+        if (streak == null) streak = streak();
         setVisibility(GONE);
+    }
+
+    /** One drop: soft across, a long faint tail above and a short brighter head below. */
+    private static android.graphics.Bitmap streak() {
+        int w = 8, h = 64;
+        int[] px = new int[w * h];
+        for (int j = 0; j < h; j++) {
+            float t = (j + 0.5f) / h;
+            float along = t < 0.8f ? (float) Math.pow(t / 0.8f, 1.6) : (1 - t) / 0.2f;
+            for (int i = 0; i < w; i++) {
+                float c = (i + 0.5f) / w * 2 - 1;
+                px[j * w + i] = Math.round(255 * along * (1 - c * c) * (1 - c * c)) << 24 | 0xE9EFF7;
+            }
+        }
+        return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
     }
 
     /** Turns rain on with this many streaks, or off. */
@@ -52,16 +68,11 @@ final class RainView extends View {
         }
         x = new float[count];
         y = new float[count];
-        speed = new float[count];
-        len = new float[count];
-        pts = new float[BANDS.length][(count / BANDS.length + 1) * 4];
-        float d = getResources().getDisplayMetrics().density;
+        near = new float[count];
         for (int i = 0; i < count; i++) {
             x[i] = rng.nextFloat();
             y[i] = rng.nextFloat();
-            float near = REACH[i % BANDS.length];
-            speed[i] = (0.9f + rng.nextFloat() * 0.6f) * (0.5f + near * 0.6f);   // screens per second
-            len[i] = (16f + rng.nextFloat() * 14f) * d * near;
+            near[i] = (float) Math.pow(rng.nextFloat(), 2.2);   // most of a shower is far away
         }
         last = SystemClock.uptimeMillis();
         setVisibility(VISIBLE);
@@ -75,31 +86,25 @@ final class RainView extends View {
         float dt = Math.min(0.05f, (now - last) / 1000f);
         last = now;
         int w = getWidth(), h = getHeight();
-        float slant = 0.18f;   // a light wind: horizontal travel per unit of fall
-        // Three bands of brightness, one drawLines call each: 90 separate anti-aliased lines
-        // cost the Stick 150 ms frames while the dock moved.
-        int[] n = new int[BANDS.length];
+        // The wind breathes: the whole fall leans between about 6 and 10 degrees, never sharply.
+        float lean = 8f + 2f * (float) Math.sin(now / 5300.0);
+        float side = h * 0.18f;   // room for the lean, so neither edge runs dry
+        canvas.save();
+        canvas.rotate(lean, w / 2f, 0);
         for (int i = 0; i < x.length; i++) {
-            y[i] += speed[i] * dt;
-            if (y[i] > 1f) {
-                y[i] -= 1.1f;
+            float z = near[i], speed = 1.1f + 1.3f * z;   // screens a second
+            y[i] += speed * dt;
+            if (y[i] > 1.15f) {
+                y[i] = -0.15f * rng.nextFloat();
                 x[i] = rng.nextFloat();
             }
-            float px = x[i] * (w + h * slant) - h * slant * y[i];
-            float py = y[i] * h;
-            float[] p = pts[i % BANDS.length];
-            int k = n[i % BANDS.length];
-            p[k] = px;
-            p[k + 1] = py;
-            p[k + 2] = px + len[i] * slant;
-            p[k + 3] = py - len[i];
-            n[i % BANDS.length] = k + 4;
+            float px = x[i] * (w + 2 * side) - side, py = y[i] * h;
+            float wide = (1.1f + 1.9f * z) * density / 2, tall = speed * FRAME * h * (1.2f + 0.5f * z);
+            at.set(px - wide, py - tall, px + wide, py);
+            paint.setAlpha((int) (70 + 85 * z));
+            canvas.drawBitmap(streak, null, at, paint);
         }
-        for (int b = 0; b < BANDS.length; b++) {
-            paint.setAlpha(BANDS[b]);
-            paint.setStrokeWidth(WIDTH[b] * density);
-            canvas.drawLines(pts[b], 0, n[b], paint);
-        }
+        canvas.restore();
         if (storm && now >= nextFlash) {
             // A strike is two flickers a beat apart, then 8-25 seconds of dark.
             flash = flash > 0.05f ? 0.75f : 1f;

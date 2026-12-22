@@ -12,7 +12,11 @@ All notable changes to the Fire TV Debloat Launcher. Versions match `versionName
   so they are sharper than the half-size ones they replace.
 - **Minutes left** in a live programme's last hour: "Fox League · until 10:00 · 32 min left".
 - **The battery mark fills to its charge** on Home and the screensaver.
-- **Rain has depth:** far streaks are thin, short and slow, near ones the reverse.
+- **Rain looks like rain:** soft streaks that fade at both ends, each as long as the drop falls in one
+  frame, most of them far off and a few near, leaning a little as the wind moves. It was ruled lines.
+- **The day's solar and the battery's runway on Home:** "5.3 kWh today · Full in 8 h 38 m" takes the
+  line that only said the air con was off. A runway of a day or more is left out: it is
+  a passing cloud, not a forecast.
 - **The screensaver dims from 22:00 to 06:00**, painting and type both. Settings can turn it off.
 - **Settings:** every row has a mark, says what it does, and shows its value at the right, switches as
   a lit or dark pill. New rows: Wallpaper (OK for the next photo, seen behind the sheet), Main row

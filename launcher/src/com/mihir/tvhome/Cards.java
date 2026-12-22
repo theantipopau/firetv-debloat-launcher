@@ -230,6 +230,9 @@ final class Cards {
     private static String leftText(String span) {
         String l = span.toLowerCase(Locale.US);
         if (l.startsWith("unknown") || l.startsWith("unavailable")) return "";
+        // Days away is not a forecast: it is a cloud over the panels for a minute.
+        String h = unit(span, "h");
+        if (!unit(span, "d").isEmpty() || (!h.isEmpty() && h.length() < 6 && Integer.parseInt(h) >= 24)) return "";
         // The old template stripped "Lasts "; if a sensor still sends it, keep the sentence form.
         if (l.startsWith("lasts ")) return span.substring(6).trim() + " left";
         // A state with no figure in it ("Idle") is not a span: "Battery idle", never "Idle left".
