@@ -3,7 +3,7 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
-## 1.7.11 — unreleased
+## 1.7.11 — 2026-12-22
 
 ### Added
 - **Card pictures are composed, not cropped.** Each Now card's artwork is built off-thread into one
