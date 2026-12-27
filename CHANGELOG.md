@@ -3,7 +3,7 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
-## 1.7.12 — unreleased
+## 1.7.12 — 2026-12-28
 
 ### Added
 - **Settings backup.** Settings has Back up settings and Restore settings (OK twice). The main row, hidden
