@@ -51,6 +51,7 @@ import java.util.Locale;
 public class HomeKeyService extends AccessibilityService {
     static volatile boolean running;
     private static HomeKeyService instance;
+    private static final long BOOT_MS = 180_000;
     private final Handler ui = new Handler(Looper.getMainLooper());
     /** Retries live on their own handler: hideCover() clears the cover's callbacks, not these. */
     private final Handler retry = new Handler(Looper.getMainLooper());
@@ -119,6 +120,14 @@ public class HomeKeyService extends AccessibilityService {
         try { wallNames = getAssets().list("wallpapers"); } catch (Exception ignored) { }
         loadDock();
         prefetchWallpaper();
+        // At boot Amazon's home can be up before this service hears about windows, so no event ever
+        // announces it, and BOOT_COMPLETED is most of a minute away: open ours now. Once only, and
+        // never on a later reconnect, when something else may be playing.
+        if (SystemClock.elapsedRealtime() < BOOT_MS && !MainActivity.shown) {
+            Log.w("TvHome", "boot: opening home");
+            showCover();
+            startHomePing();
+        }
     }
 
     @Override public boolean onUnbind(Intent intent) { running = false; instance = null; hideCover(); return super.onUnbind(intent); }

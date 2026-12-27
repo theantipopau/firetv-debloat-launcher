@@ -181,6 +181,8 @@ public class MainActivity extends Activity {
 
     // ---- Home Assistant snapshot panel (JSON written by an HA automation, polled over the LAN)
     static volatile long suppressRedirectUntil;
+    /** On screen at least once since this process started: after a boot there is nothing left to take back. */
+    static volatile boolean shown;
     private LinearLayout haPanel;
     /** The snapshot on screen; the settings sheet re-applies it when a preference changes. */
     private JSONObject lastHa;
@@ -329,16 +331,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         HomeKeyService.coverGone();
-        visible = true;
+        visible = shown = true;
         // Each return home starts fresh. Left true from an earlier visit, it switched off the guards
         // below, so when the Home-key cover let go of the window, focus fell to the first
         // focusable view, the status block, instead of the dock.
         userNavigated = false;
         super.onResume();
-        getSharedPreferences("tvhome", 0).edit().putBoolean("foreground", true).apply();   // read by BootReceiver
-        soundsOn = getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("nav_sounds", true);
-        motionFull = getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("motion_full", true);
-        fxOn = getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("weather_fx", true);
+        readSwitches();
         applyWeatherFx();
         clearVeil(true);
         kickIdle();
@@ -362,7 +361,10 @@ public class MainActivity extends Activity {
         handler.postDelayed(this::settleFirstFocus, 1500);
         // Catch installs/removals that happened while another app was in front.
         if (getPackageManager().getChangedPackages(packageSeq) != null) buildApps();
-        if (firstShow) { firstShow = false; playEntrance(); }
+        if (firstShow) {
+            firstShow = false;
+            playEntrance();
+        }
         // New photo on return if the current one has been up for the full interval.
         if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
@@ -402,7 +404,6 @@ public class MainActivity extends Activity {
     protected void onPause() {
         visible = false;
         super.onPause();
-        getSharedPreferences("tvhome", 0).edit().putBoolean("foreground", false).apply();
         // The app under the cursor should greet the viewer on the next cold start.
         View focus = getCurrentFocus();
         if (focus != null && focus.getTag() instanceof App)
@@ -709,7 +710,7 @@ public class MainActivity extends Activity {
         alertChip.setBackground(alertBg);
         alertChip.setPadding(dp(10), dp(4), dp(11), dp(4));
         // A long alert must not eat the greeting beside it; it gets one ellipsis instead.
-        alertChip.setMaxWidth(dp(180));
+        alertChip.setMaxWidth(dp(240));   // "Severe thunderstorm warning" keeps its first words
         alertChip.setOnClickListener(v -> openHa());
         alertChip.setVisibility(View.GONE);
         LinearLayout.LayoutParams alertLp = new LinearLayout.LayoutParams(-2, -2);
@@ -776,12 +777,9 @@ public class MainActivity extends Activity {
         statusHouse = lineText();
         statusHouseGroup = energyGroup(R.drawable.ic_house, HomeTheme.TEXT_70, statusHouse);
         ((LinearLayout) statusBatteryRow).addView(statusHouseGroup, new LinearLayout.LayoutParams(-2, -2));
-        // And the car's charge behind a small shark, once Home Assistant reports it: "\uD83E\uDD88 82%".
+        // And the car's charge behind a small shark fin, once Home Assistant reports it.
         statusCar = lineText();
-        statusCarGroup = energyGroup(R.drawable.ic_house, 0, statusCar);
-        ImageView shark = (ImageView) statusCarGroup.getChildAt(0);
-        shark.setImageTintList(null);
-        shark.setImageDrawable(HomeTheme.sharkMark(getResources(), dp(HomeTheme.LINE_ICON)));
+        statusCarGroup = energyGroup(R.drawable.ic_shark, HomeTheme.SHARK, statusCar);
         ((LinearLayout) statusBatteryRow).addView(statusCarGroup, new LinearLayout.LayoutParams(-2, -2));
         statusAc = lineText();
         statusAcRow = statusLine(R.drawable.ic_ac, statusAc);
@@ -2090,6 +2088,9 @@ public class MainActivity extends Activity {
         rows.addView(choiceRow(R.drawable.ic_scene, WALLPAPER_ROW, "OK for the next photo",
                 () -> (Math.max(0, wallIndex) + 1) + " of " + wallpapers.length, this::nextWallpaper));
         rows.addView(resetRow());
+        rows.addView(choiceRow(R.drawable.ic_house, "Back up settings", "Main row and switches",
+                this::backupAge, this::backUp));
+        rows.addView(restoreRow());
         rows.addView(choiceRow(R.drawable.ic_rain, "Weather and time of day", "Rain, dusk and night over the photo",
                 () -> onOff(fxOn), () -> {
                     fxOn = !fxOn;
@@ -2266,6 +2267,75 @@ public class MainActivity extends Activity {
             buildApps();
             if (here != null) here.requestFocus();   // the rebuild puts the cursor on the dock
         });
+    }
+
+    private static final int ASK_STORAGE = 7;
+
+    private String backupAge() {
+        long at = Backup.savedAt();
+        return at == 0 ? "Never" : new java.text.SimpleDateFormat("d MMM yyyy", Locale.US).format(new java.util.Date(at));
+    }
+
+    private void backUp() {
+        String write = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        String read = android.Manifest.permission.READ_EXTERNAL_STORAGE;   // writing needs both
+        if (checkSelfPermission(write) != PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(read) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {read, write}, ASK_STORAGE);
+            return;
+        }
+        say(Backup.save(this) ? "Saved to Download/TVHome" : "Could not save the settings");
+        refreshSettingsValues();   // the row below stops saying there is no backup
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] asked, int[] granted) {
+        if (code != ASK_STORAGE) return;
+        if (granted.length > 1 && granted[0] == PackageManager.PERMISSION_GRANTED
+                && granted[1] == PackageManager.PERMISSION_GRANTED) backUp();
+        else say("Allow storage to back up the settings");
+        refreshSettingsValues();
+    }
+
+    private void say(String words) {
+        android.widget.Toast.makeText(this, words, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    /** OK twice, like the reset: it replaces what is on the screen now. */
+    private View restoreRow() {
+        final long[] armed = new long[1];
+        return choiceRow(R.drawable.ic_calendar, "Restore settings", "From the last backup", () -> {
+            if (Backup.savedAt() == 0) return "No backup";
+            return SystemClock.elapsedRealtime() < armed[0] ? "OK again to restore" : "";
+        }, () -> {
+            if (Backup.savedAt() == 0) return;
+            if (SystemClock.elapsedRealtime() >= armed[0]) {
+                armed[0] = SystemClock.elapsedRealtime() + 4000;
+                handler.postDelayed(this::refreshSettingsValues, 4100);
+                return;
+            }
+            armed[0] = 0;
+            if (!Backup.restore(this)) { say("Could not read the backup"); return; }
+            readSwitches();
+            applyWeatherFx();
+            kickIdle();
+            wallIndex = getPreferences(MODE_PRIVATE).getInt("wallpaper", 0) - 1;   // the next one is the saved one
+            if (wallIndex < 0) wallIndex = wallpapers.length - 1;
+            nextWallpaper();
+            if (lastHa != null) applyStatus(lastHa, lastHa.optJSONObject("ages"));
+            View here = getCurrentFocus();
+            buildApps();
+            if (here != null) here.requestFocus();   // the rebuild puts the cursor on the dock
+            refreshSettingsValues();
+            say("Settings restored");
+        });
+    }
+
+    private void readSwitches() {
+        SharedPreferences p = getSharedPreferences("launcher", MODE_PRIVATE);
+        soundsOn = p.getBoolean("nav_sounds", true);
+        motionFull = p.getBoolean("motion_full", true);
+        fxOn = p.getBoolean("weather_fx", true);
     }
 
     private final List<Runnable> settingsValues = new ArrayList<>();
@@ -2923,7 +2993,8 @@ public class MainActivity extends Activity {
             alert = "Bins " + due.toLowerCase(Locale.US);
         }
         setAlert(alert);
-        if (binsTonight) setStatusLine(statusBinsRow, statusBins, "", HomeTheme.ACCENT, 1f);
+        // Only when the pill is the bins: a storm warning in it must not cost the reminder.
+        if (alert.startsWith("Bins ")) setStatusLine(statusBinsRow, statusBins, "", HomeTheme.ACCENT, 1f);
 
         renderActions(j);
 

@@ -44,7 +44,7 @@ public class SaverView extends FrameLayout {
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Random rnd = new Random();
-    private final TextView clock, meridian, date, weather, energyToday, next, credit;
+    private final TextView clock, meridian, date, weather, warning, energyToday, next, credit;
     private final TextView batteryValue, solarValue, houseValue, carValue;
     private final ImageView batteryMark, solarMark, houseMark;
     private final LinearLayout block, clockRow, energyRow, batteryItem, solarItem, houseItem, carItem;
@@ -54,6 +54,8 @@ public class SaverView extends FrameLayout {
     private String[] walls = new String[0];
     private String wallDir = ART_DIR;
     private int wallIndex = -1;
+    /** The weather when it was last heard, so the next painting can suit it. */
+    private String condition = "";
     private Runnable tick;
     private final Runnable creditFade;
     private boolean running;
@@ -115,6 +117,11 @@ public class SaverView extends FrameLayout {
         weather.setVisibility(GONE);   // an empty line must not leave its thermometer mark alone
         block.addView(weather, top(18));
 
+        // A Bureau warning, in the amber of Home's pill, under the weather it is about.
+        warning = label(Typo.CAPTION, Typo.medium(c), HomeTheme.BAT_ORANGE);
+        warning.setVisibility(GONE);
+        block.addView(warning, top(8));
+
         // The house's three moving numbers, on one quiet line: battery, roof, load. No words: the
         // marks are the labels, and a row of three reads at a glance from across the room.
         energyRow = new LinearLayout(c);
@@ -132,10 +139,7 @@ public class SaverView extends FrameLayout {
         energyRow.addView(batteryItem);
         energyRow.addView(solarItem);
         carValue = energyValue();
-        ImageView carMark = mark(R.drawable.ic_house, HomeTheme.TEXT_70);
-        carMark.setImageTintList(null);
-        carMark.setImageDrawable(HomeTheme.sharkMark(getResources(), dp(18)));
-        carItem = energyItem(carMark, carValue);
+        carItem = energyItem(mark(R.drawable.ic_shark, HomeTheme.SHARK), carValue);
         energyRow.addView(houseItem);
         energyRow.addView(carItem);
         energyRow.setVisibility(GONE);
@@ -345,6 +349,9 @@ public class SaverView extends FrameLayout {
         final long from = android.os.SystemClock.elapsedRealtime();
         final Bitmap mine = currentWall;
         final ImageView v = wall;
+        // Towards a different part of the canvas each time, so no two showings move alike.
+        v.setPivotX(getWidth() * (0.2f + 0.6f * rnd.nextFloat()));
+        v.setPivotY(getHeight() * (0.2f + 0.6f * rnd.nextFloat()));
         h.post(new Runnable() {
             @Override public void run() {
                 if (!running || mine != currentWall) return;
@@ -361,6 +368,12 @@ public class SaverView extends FrameLayout {
         // Another painting, never the one already on screen: with two dozen canvases, a random
         // repeat would be noticed long before the ten minutes are up.
         int index = rnd.nextInt(walls.length);
+        // Half the time one that suits the moment: a nocturne at night, Turner's rain in the rain.
+        String[] mood = TimeOfDay.paintings(java.time.LocalTime.now().getHour(), condition);
+        if (mood.length > 0 && rnd.nextBoolean()) {
+            int m = java.util.Arrays.asList(walls).indexOf(mood[rnd.nextInt(mood.length)]);
+            if (m >= 0) index = m;
+        }
         if (walls.length > 1 && index == wallIndex) index = (index + 1) % walls.length;
         wallIndex = index;
         final String name = wallDir + "/" + walls[index];
@@ -386,8 +399,8 @@ public class SaverView extends FrameLayout {
                     old.animate().cancel();
                     wall.setImageBitmap(bm);
                     wall.setAlpha(0f);
-                    wall.animate().alpha(wallAlpha()).setDuration(2000).withEndAction(null).start();
-                    old.animate().alpha(0f).setDuration(2000)
+                    wall.animate().alpha(wallAlpha()).setDuration(4000).withEndAction(null).start();
+                    old.animate().alpha(0f).setDuration(4000)
                             .withEndAction(() -> old.setImageDrawable(null)).start();
                     drift();
                     h.removeCallbacks(creditFade);
@@ -446,12 +459,16 @@ public class SaverView extends FrameLayout {
                 final String line = weatherLine(j);
                 final String nextEvent = Times.cleanCalendar(clean(j.optString("next", "")));
                 final String cond = j.optString("condition", "");
+                final String alert = clean(j.optString("alert", ""));
                 final boolean fx = getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
                         .getBoolean("weather_fx", true);
 
                 h.post(() -> {
                     if (!running) return;
+                    condition = cond;
                     weather.setText(line);
+                    warning.setText(alert);
+                    warning.setVisibility(alert.isEmpty() ? GONE : VISIBLE);
                     boolean wet = fx && TimeOfDay.raining(cond);
                     rain.setRain(wet, TimeOfDay.drops(cond));
                     rain.setStorm(wet && TimeOfDay.stormy(cond));

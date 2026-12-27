@@ -30,6 +30,19 @@ public final class TimeOfDayTest {
         eq("a shower", 45, TimeOfDay.drops("rainy"));
         eq("a downpour", 90, TimeOfDay.drops("pouring"));
         eq("a storm", 90, TimeOfDay.drops("thunderstorms"));
+        eq("rain has its paintings at any hour", 3, TimeOfDay.paintings(12, "rainy").length);
+        yes("a nocturne at night", TimeOfDay.paintings(23, "clear-night")[0].equals("16.jpg"));
+        yes("and before dawn", TimeOfDay.paintings(4, null)[0].equals("16.jpg"));
+        yes("a sunrise at breakfast", TimeOfDay.paintings(6, "sunny")[0].equals("26.jpg"));
+        eq("any painting by day", 0, TimeOfDay.paintings(12, "sunny").length);
+        for (int hour = 0; hour < 24; hour++) {
+            for (String sky : new String[]{"sunny", "rainy"}) {
+                for (String file : TimeOfDay.paintings(hour, sky)) {
+                    yes(file + " ships", new java.io.File("launcher/assets/art/" + file).isFile()
+                            || new java.io.File("../launcher/assets/art/" + file).isFile());
+                }
+            }
+        }
         System.out.println("TimeOfDayTest: " + checks + " checks passed");
     }
 
