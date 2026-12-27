@@ -778,12 +778,9 @@ public class MainActivity extends Activity {
         statusHouse = lineText();
         statusHouseGroup = energyGroup(R.drawable.ic_house, HomeTheme.TEXT_70, statusHouse);
         ((LinearLayout) statusBatteryRow).addView(statusHouseGroup, new LinearLayout.LayoutParams(-2, -2));
-        // And the car's charge behind a small shark, once Home Assistant reports it: "\uD83E\uDD88 82%".
+        // And the car's charge behind a small shark fin, once Home Assistant reports it.
         statusCar = lineText();
-        statusCarGroup = energyGroup(R.drawable.ic_house, 0, statusCar);
-        ImageView shark = (ImageView) statusCarGroup.getChildAt(0);
-        shark.setImageTintList(null);
-        shark.setImageDrawable(HomeTheme.sharkMark(getResources(), dp(HomeTheme.LINE_ICON)));
+        statusCarGroup = energyGroup(R.drawable.ic_shark, HomeTheme.SHARK, statusCar);
         ((LinearLayout) statusBatteryRow).addView(statusCarGroup, new LinearLayout.LayoutParams(-2, -2));
         statusAc = lineText();
         statusAcRow = statusLine(R.drawable.ic_ac, statusAc);

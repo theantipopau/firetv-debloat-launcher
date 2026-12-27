@@ -12,7 +12,14 @@ All notable changes to the Fire TV Debloat Launcher. Versions match `versionName
 - **Weather warnings, by way of `alert`.** docs/HOME-ASSISTANT.md shows how the Bureau of Meteorology's free
   warning files can fill the amber pill, and pop up a card for a severe one nearby.
 
+- **The screensaver suits the moment.** Half the time it picks a painting for the hour or the sky: a
+  nocturne at night, a sunrise at breakfast, Turner's rain in the rain. A weather warning shows under the
+  weather line, in amber.
+
 ### Changed
+- **The car's mark is drawn, not an emoji**: a shark fin over water, in the same line style as the other marks.
+- **Paintings move and change more gently.** Each drifts towards a different part of its canvas, and one
+  dissolves into the next over four seconds rather than two.
 - **The dock warms up after a restart.** Every tile's focus (shadow, rim, name, tilt) is drawn once, too faint
   to see, while nobody is pressing, so the first walk along the row does not pay for it.
 
