@@ -336,9 +336,7 @@ public class MainActivity extends Activity {
         userNavigated = false;
         super.onResume();
         getSharedPreferences("tvhome", 0).edit().putBoolean("foreground", true).apply();   // read by BootReceiver
-        soundsOn = getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("nav_sounds", true);
-        motionFull = getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("motion_full", true);
-        fxOn = getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("weather_fx", true);
+        readSwitches();
         applyWeatherFx();
         clearVeil(true);
         kickIdle();
@@ -362,7 +360,11 @@ public class MainActivity extends Activity {
         handler.postDelayed(this::settleFirstFocus, 1500);
         // Catch installs/removals that happened while another app was in front.
         if (getPackageManager().getChangedPackages(packageSeq) != null) buildApps();
-        if (firstShow) { firstShow = false; playEntrance(); }
+        if (firstShow) {
+            firstShow = false;
+            playEntrance();
+            handler.postDelayed(this::warmDock, WARM_AFTER_MS);
+        }
         // New photo on return if the current one has been up for the full interval.
         if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
@@ -1646,6 +1648,7 @@ public class MainActivity extends Activity {
         // tvOS names only the app under the cursor; the line keeps its height so nothing moves.
         name.setAlpha(0f);
         col.addView(name, llp(dp(HomeTheme.DOCK_W + 12), -2, 0, dp(HomeTheme.DOCK_NAME_GAP), 0, 0));
+        Collections.addAll(focusParts, shadow, rim, name, sheen);
 
         holder.addView(col, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
@@ -1708,6 +1711,7 @@ public class MainActivity extends Activity {
         name.setShadowLayer(dp(6), 0, dp(1), 0x99000000);
         name.setAlpha(0f);
         col.addView(name, llp(dp(HomeTheme.DOCK_H + 12), -2, 0, dp(HomeTheme.DOCK_NAME_GAP), 0, 0));
+        Collections.addAll(focusParts, shadow, rim, name);
         holder.addView(col, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
         holder.setOnFocusChangeListener((v, has) -> {
@@ -2090,6 +2094,9 @@ public class MainActivity extends Activity {
         rows.addView(choiceRow(R.drawable.ic_scene, WALLPAPER_ROW, "OK for the next photo",
                 () -> (Math.max(0, wallIndex) + 1) + " of " + wallpapers.length, this::nextWallpaper));
         rows.addView(resetRow());
+        rows.addView(choiceRow(R.drawable.ic_house, "Back up settings", "Main row, hidden apps and switches",
+                this::backupAge, this::backUp));
+        rows.addView(restoreRow());
         rows.addView(choiceRow(R.drawable.ic_rain, "Weather and time of day", "Rain, dusk and night over the photo",
                 () -> onOff(fxOn), () -> {
                     fxOn = !fxOn;
@@ -2266,6 +2273,71 @@ public class MainActivity extends Activity {
             buildApps();
             if (here != null) here.requestFocus();   // the rebuild puts the cursor on the dock
         });
+    }
+
+    private static final int ASK_STORAGE = 7;
+
+    private String backupAge() {
+        long at = Backup.savedAt();
+        return at == 0 ? "Never" : new java.text.SimpleDateFormat("d MMM yyyy", Locale.US).format(new java.util.Date(at));
+    }
+
+    private void backUp() {
+        String write = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        if (checkSelfPermission(write) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {write}, ASK_STORAGE);
+            return;
+        }
+        say(Backup.save(this) ? "Saved to Download/TVHome" : "Could not save the settings");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] asked, int[] granted) {
+        if (code != ASK_STORAGE) return;
+        if (granted.length > 0 && granted[0] == PackageManager.PERMISSION_GRANTED) backUp();
+        else say("Allow storage to back up the settings");
+        refreshSettingsValues();
+    }
+
+    private void say(String words) {
+        android.widget.Toast.makeText(this, words, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    /** OK twice, like the reset: it replaces what is on the screen now. */
+    private View restoreRow() {
+        final long[] armed = new long[1];
+        return choiceRow(R.drawable.ic_calendar, "Restore settings", "From the last backup", () -> {
+            if (Backup.savedAt() == 0) return "No backup";
+            return SystemClock.elapsedRealtime() < armed[0] ? "OK again to restore" : "";
+        }, () -> {
+            if (Backup.savedAt() == 0) return;
+            if (SystemClock.elapsedRealtime() >= armed[0]) {
+                armed[0] = SystemClock.elapsedRealtime() + 4000;
+                handler.postDelayed(this::refreshSettingsValues, 4100);
+                return;
+            }
+            armed[0] = 0;
+            if (!Backup.restore(this)) { say("Could not read the backup"); return; }
+            readSwitches();
+            applyWeatherFx();
+            kickIdle();
+            wallIndex = getPreferences(MODE_PRIVATE).getInt("wallpaper", 0) - 1;   // the next one is the saved one
+            if (wallIndex < 0) wallIndex = wallpapers.length - 1;
+            nextWallpaper();
+            if (lastHa != null) applyStatus(lastHa, lastHa.optJSONObject("ages"));
+            View here = getCurrentFocus();
+            buildApps();
+            if (here != null) here.requestFocus();   // the rebuild puts the cursor on the dock
+            refreshSettingsValues();
+            say("Settings restored");
+        });
+    }
+
+    private void readSwitches() {
+        SharedPreferences p = getSharedPreferences("launcher", MODE_PRIVATE);
+        soundsOn = p.getBoolean("nav_sounds", true);
+        motionFull = p.getBoolean("motion_full", true);
+        fxOn = p.getBoolean("weather_fx", true);
     }
 
     private final List<Runnable> settingsValues = new ArrayList<>();
@@ -2923,7 +2995,8 @@ public class MainActivity extends Activity {
             alert = "Bins " + due.toLowerCase(Locale.US);
         }
         setAlert(alert);
-        if (binsTonight) setStatusLine(statusBinsRow, statusBins, "", HomeTheme.ACCENT, 1f);
+        // Only when the pill is the bins: a storm warning in it must not cost the reminder.
+        if (alert.startsWith("Bins ")) setStatusLine(statusBinsRow, statusBins, "", HomeTheme.ACCENT, 1f);
 
         renderActions(j);
 
@@ -3384,6 +3457,7 @@ public class MainActivity extends Activity {
         dockPillRow.removeAllViews();
         grid.removeAllViews();
         dockCards.clear();
+        focusParts.clear();
         gridCards.clear();
         dockSnapshot = Collections.unmodifiableList(new ArrayList<>(dock));
 
@@ -4641,6 +4715,35 @@ public class MainActivity extends Activity {
         for (int i = 0; i < dockCards.size(); i++)
             rise(dockCards.get(i), 0, beat + i * 0.5f);
         if (dockAppsSlot != null) rise(dockAppsSlot, 0, beat + dockCards.size() * 0.5f);
+    }
+
+    /** The parts of a dock tile that only show under the cursor: shadow, rim, name and sheen. */
+    private final List<View> focusParts = new ArrayList<>();
+    private static final long WARM_AFTER_MS = 2500;
+    private static final float WARM = 0.005f;   // just over 1/255: drawn, but not seen
+
+    /**
+     * The first time a thing is drawn it costs the graphics chip several times what it does later, and a view
+     * at alpha 0 is not drawn at all. So the first walk along the dock after a restart paid for every tile's
+     * focus on the way. This draws them all for a few frames, too faint to see, while nobody is pressing.
+     */
+    private void warmDock() {
+        if (!visible) return;
+        if (SystemClock.uptimeMillis() - lastKeyAt < KEY_QUIET_MS) {
+            handler.postDelayed(this::warmDock, KEY_QUIET_MS);
+            return;
+        }
+        final List<View> parts = new ArrayList<>(), slots = new ArrayList<>();
+        for (View v : focusParts) if (v.getAlpha() == 0f) { v.setAlpha(WARM); parts.add(v); }
+        for (View v : dockCards) if (!v.isFocused() && v.getRotationY() == 0f) {   // the tilt has shaders of its own
+            v.setCameraDistance(8000 * getResources().getDisplayMetrics().density);
+            v.setRotationY(WARM);
+            slots.add(v);
+        }
+        handler.postDelayed(() -> {   // unless the cursor has arrived there since
+            for (View v : parts) if (v.getAlpha() == WARM) v.setAlpha(0f);
+            for (View v : slots) if (v.getRotationY() == WARM) v.setRotationY(0f);
+        }, 100);
     }
 
     private void rise(View v, float fromY, float beat) {

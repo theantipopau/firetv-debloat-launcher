@@ -3,6 +3,22 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.12 — unreleased
+
+### Added
+- **Settings backup.** Settings has Back up settings and Restore settings (OK twice). The main row, hidden
+  apps, switches and wallpaper go to `Download/TVHome/settings.json`, which outlives an uninstall. Home
+  Assistant data and launch history stay out of it, and a restore ignores anything it does not recognise.
+- **Weather warnings, by way of `alert`.** docs/HOME-ASSISTANT.md shows how the Bureau of Meteorology's free
+  warning files can fill the amber pill, and pop up a card for a severe one nearby.
+
+### Changed
+- **The dock warms up after a restart.** Every tile's focus (shadow, rim, name, tilt) is drawn once, too faint
+  to see, while nobody is pressing, so the first walk along the row does not pay for it.
+
+### Fixed
+- An alert in the amber pill on bin night hid the bins reminder altogether. The line stays now.
+
 ## 1.7.11 — 2026-12-22
 
 ### Added

@@ -204,6 +204,12 @@ press creates a notification that names the line to edit. A webhook id is a secr
 launcher config and in `/config/packages`, not in a public repository. `local_only: true` accepts the TV's request
 from the LAN.
 
+Weather warnings suit `alert`. In Australia the Bureau publishes each live warning as a CAP file on its anonymous
+FTP server (`ftp.bom.gov.au/anon/gen/fwo`, `ID<state>*.cap.xml`, free for personal use). A small script on a
+ten-minute `shell_command` can keep the ones whose `AMOC-AreaCode` is your district, and a REST sensor can hand the
+first unexpired one to `alert` as two or three words ("Storm warning": the pill is 180dp wide). Use `script.tv_alert`
+with `kind: warn` for the severe ones.
+
 `alert` is a one-off string for the amber pill beside the greeting. When it is empty, bins due tonight or today make
 "Bins tonight" on their own. `spark` is optional: give it up to 96 solar kW values, oldest first, and the energy card
 draws that curve. Without it the TV keeps its own one-minute samples for a rolling day and draws the last six hours.
