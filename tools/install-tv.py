@@ -90,7 +90,7 @@ def main():
               f"match={bool(remote) and remote[0] == local_md5}")
 
         for grant in ("android.permission.WRITE_SECURE_SETTINGS", "android.permission.ACCESS_FINE_LOCATION",
-                      "android.permission.WRITE_EXTERNAL_STORAGE"):
+                      "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"):
             dev.shell(f"pm grant {PKG} {grant}")   # errors are fine for a permission already granted
         dev.shell(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
 

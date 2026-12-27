@@ -181,6 +181,8 @@ public class MainActivity extends Activity {
 
     // ---- Home Assistant snapshot panel (JSON written by an HA automation, polled over the LAN)
     static volatile long suppressRedirectUntil;
+    /** On screen at least once since this process started: after a boot there is nothing left to take back. */
+    static volatile boolean shown;
     private LinearLayout haPanel;
     /** The snapshot on screen; the settings sheet re-applies it when a preference changes. */
     private JSONObject lastHa;
@@ -329,13 +331,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         HomeKeyService.coverGone();
-        visible = true;
+        visible = shown = true;
         // Each return home starts fresh. Left true from an earlier visit, it switched off the guards
         // below, so when the Home-key cover let go of the window, focus fell to the first
         // focusable view, the status block, instead of the dock.
         userNavigated = false;
         super.onResume();
-        getSharedPreferences("tvhome", 0).edit().putBoolean("foreground", true).apply();   // read by BootReceiver
         readSwitches();
         applyWeatherFx();
         clearVeil(true);
@@ -363,7 +364,6 @@ public class MainActivity extends Activity {
         if (firstShow) {
             firstShow = false;
             playEntrance();
-            handler.postDelayed(this::warmDock, WARM_AFTER_MS);
         }
         // New photo on return if the current one has been up for the full interval.
         if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
@@ -404,7 +404,6 @@ public class MainActivity extends Activity {
     protected void onPause() {
         visible = false;
         super.onPause();
-        getSharedPreferences("tvhome", 0).edit().putBoolean("foreground", false).apply();
         // The app under the cursor should greet the viewer on the next cold start.
         View focus = getCurrentFocus();
         if (focus != null && focus.getTag() instanceof App)
@@ -711,7 +710,7 @@ public class MainActivity extends Activity {
         alertChip.setBackground(alertBg);
         alertChip.setPadding(dp(10), dp(4), dp(11), dp(4));
         // A long alert must not eat the greeting beside it; it gets one ellipsis instead.
-        alertChip.setMaxWidth(dp(180));
+        alertChip.setMaxWidth(dp(240));   // "Severe thunderstorm warning" keeps its first words
         alertChip.setOnClickListener(v -> openHa());
         alertChip.setVisibility(View.GONE);
         LinearLayout.LayoutParams alertLp = new LinearLayout.LayoutParams(-2, -2);
@@ -1645,7 +1644,6 @@ public class MainActivity extends Activity {
         // tvOS names only the app under the cursor; the line keeps its height so nothing moves.
         name.setAlpha(0f);
         col.addView(name, llp(dp(HomeTheme.DOCK_W + 12), -2, 0, dp(HomeTheme.DOCK_NAME_GAP), 0, 0));
-        Collections.addAll(focusParts, shadow, rim, name, sheen);
 
         holder.addView(col, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
@@ -1708,7 +1706,6 @@ public class MainActivity extends Activity {
         name.setShadowLayer(dp(6), 0, dp(1), 0x99000000);
         name.setAlpha(0f);
         col.addView(name, llp(dp(HomeTheme.DOCK_H + 12), -2, 0, dp(HomeTheme.DOCK_NAME_GAP), 0, 0));
-        Collections.addAll(focusParts, shadow, rim, name);
         holder.addView(col, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
         holder.setOnFocusChangeListener((v, has) -> {
@@ -2091,7 +2088,7 @@ public class MainActivity extends Activity {
         rows.addView(choiceRow(R.drawable.ic_scene, WALLPAPER_ROW, "OK for the next photo",
                 () -> (Math.max(0, wallIndex) + 1) + " of " + wallpapers.length, this::nextWallpaper));
         rows.addView(resetRow());
-        rows.addView(choiceRow(R.drawable.ic_house, "Back up settings", "Main row, hidden apps and switches",
+        rows.addView(choiceRow(R.drawable.ic_house, "Back up settings", "Main row and switches",
                 this::backupAge, this::backUp));
         rows.addView(restoreRow());
         rows.addView(choiceRow(R.drawable.ic_rain, "Weather and time of day", "Rain, dusk and night over the photo",
@@ -2281,17 +2278,21 @@ public class MainActivity extends Activity {
 
     private void backUp() {
         String write = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
-        if (checkSelfPermission(write) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[] {write}, ASK_STORAGE);
+        String read = android.Manifest.permission.READ_EXTERNAL_STORAGE;   // writing needs both
+        if (checkSelfPermission(write) != PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(read) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {read, write}, ASK_STORAGE);
             return;
         }
         say(Backup.save(this) ? "Saved to Download/TVHome" : "Could not save the settings");
+        refreshSettingsValues();   // the row below stops saying there is no backup
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] asked, int[] granted) {
         if (code != ASK_STORAGE) return;
-        if (granted.length > 0 && granted[0] == PackageManager.PERMISSION_GRANTED) backUp();
+        if (granted.length > 1 && granted[0] == PackageManager.PERMISSION_GRANTED
+                && granted[1] == PackageManager.PERMISSION_GRANTED) backUp();
         else say("Allow storage to back up the settings");
         refreshSettingsValues();
     }
@@ -3454,7 +3455,6 @@ public class MainActivity extends Activity {
         dockPillRow.removeAllViews();
         grid.removeAllViews();
         dockCards.clear();
-        focusParts.clear();
         gridCards.clear();
         dockSnapshot = Collections.unmodifiableList(new ArrayList<>(dock));
 
@@ -4712,35 +4712,6 @@ public class MainActivity extends Activity {
         for (int i = 0; i < dockCards.size(); i++)
             rise(dockCards.get(i), 0, beat + i * 0.5f);
         if (dockAppsSlot != null) rise(dockAppsSlot, 0, beat + dockCards.size() * 0.5f);
-    }
-
-    /** The parts of a dock tile that only show under the cursor: shadow, rim, name and sheen. */
-    private final List<View> focusParts = new ArrayList<>();
-    private static final long WARM_AFTER_MS = 2500;
-    private static final float WARM = 0.005f;   // just over 1/255: drawn, but not seen
-
-    /**
-     * The first time a thing is drawn it costs the graphics chip several times what it does later, and a view
-     * at alpha 0 is not drawn at all. So the first walk along the dock after a restart paid for every tile's
-     * focus on the way. This draws them all for a few frames, too faint to see, while nobody is pressing.
-     */
-    private void warmDock() {
-        if (!visible) return;
-        if (SystemClock.uptimeMillis() - lastKeyAt < KEY_QUIET_MS) {
-            handler.postDelayed(this::warmDock, KEY_QUIET_MS);
-            return;
-        }
-        final List<View> parts = new ArrayList<>(), slots = new ArrayList<>();
-        for (View v : focusParts) if (v.getAlpha() == 0f) { v.setAlpha(WARM); parts.add(v); }
-        for (View v : dockCards) if (!v.isFocused() && v.getRotationY() == 0f) {   // the tilt has shaders of its own
-            v.setCameraDistance(8000 * getResources().getDisplayMetrics().density);
-            v.setRotationY(WARM);
-            slots.add(v);
-        }
-        handler.postDelayed(() -> {   // unless the cursor has arrived there since
-            for (View v : parts) if (v.getAlpha() == WARM) v.setAlpha(0f);
-            for (View v : slots) if (v.getRotationY() == WARM) v.setRotationY(0f);
-        }, 100);
     }
 
     private void rise(View v, float fromY, float beat) {
