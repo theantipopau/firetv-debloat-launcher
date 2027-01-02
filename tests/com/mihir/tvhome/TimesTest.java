@@ -87,9 +87,18 @@ public final class TimesTest {
         expect("typed midnight", "12:00 AM", Times.wallClock("12:00am", false));
         expect("bare time left alone", "Dinner 18:30", Times.wallClock("Dinner 18:30", false));
         expect("calendar whitespace", "Bins tonight", Times.cleanCalendar("  Bins   tonight "));
-        expect("calendar all day", "Next: All day \u00B7 Lottie holidays",
-                Times.cleanCalendar("Next: All day  Lottie holidays"));
+        expect("calendar all day", "Next: All day \u00B7 School holidays",
+                Times.cleanCalendar("Next: All day  School holidays"));
+        expect("calendar all week", "Next: All week \u00B7 School holidays",
+                Times.cleanCalendar("Next: All week  School holidays"));
         expect("calendar empty", "", Times.cleanCalendar(null));
+        expect("events share a line", "All week \u00B7 School holidays, Roadworks\n17:00 \u00B7 Dinner",
+                Times.eventLines(new String[][] {{"All week", "School holidays"}, {"All week", "Roadworks"},
+                        null, {"5:00pm", "Dinner [X1]"}}, true));
+        expect("three lines at most", "All day \u00B7 A, E\n9:00 AM \u00B7 B\n10:00 AM \u00B7 C",
+                Times.eventLines(new String[][] {{"All day", "A"}, {"9:00am", "B"}, {"10:00am", "C"},
+                        {"11:00am", "D"}, {"All day", "E"}}, false));
+        expect("no events", "", Times.eventLines(new String[0][], true));
 
         long now = 1_800_000_000L;
 

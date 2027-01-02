@@ -2,10 +2,10 @@
 """Download the screensaver's landscape set (public domain, Wikimedia Commons).
 
 Commons serves the nearest large file (3000-3840px wide); each is cut to the saver's own
-2560x1440 frame, then re-encoded once at quality 55 with metadata stripped, so the APK
-carries 12 TV-sized pictures and not the museums' originals.
+2560x1440 frame, then re-encoded once at quality 75 with metadata stripped, so the APK
+carries TV-sized pictures and not the museums' originals.
 
-Usage: python tools/fetch_art.py [--out DIR] [--quality 55] [--sheet SHEET.jpg]
+Usage: python tools/fetch_art.py [--out DIR] [--quality 75] [--sheet SHEET.jpg]
 Then rebuild the APK. The credit lines are printed for launcher/WALLPAPER-CREDITS.md.
 """
 import argparse, io, os, sys, time, urllib.error, urllib.parse, urllib.request
@@ -17,6 +17,17 @@ FILE = "https://commons.wikimedia.org/wiki/Special:FilePath/%s?width=2560"
 SIZE = (2560, 1440)
 # file, on-screen label, title, artist, date, Commons file
 ART = [
+    ("14.jpg", "Wheatfield with Crows \u00b7 Van Gogh", "Wheatfield with Crows", "Vincent van Gogh", "1890", "Korenveld met kraaien - s0149V1962 - Van Gogh Museum.jpg"),
+    ("18.jpg", "The Fighting Temeraire \u00b7 Turner", "The Fighting Temeraire", "J. M. W. Turner", "1839", "The Fighting Temeraire, JMW Turner, National Gallery.jpg"),
+    ("20.jpg", "The Hay Wain \u00b7 Constable", "The Hay Wain", "John Constable", "1821", "John-constable-the-hay-wain.jpg"),
+    ("25.jpg", "Starry Night over the Rh\u00f4ne \u00b7 Van Gogh", "Starry Night over the Rh\u00f4ne", "Vincent van Gogh", "1888", "Vincent van Gogh - Starry Night - Google Art Project.jpg"),
+    ("26.jpg", "Impression, Sunrise \u00b7 Monet", "Impression, Sunrise", "Claude Monet", "1872", "Monet - Impression, Sunrise.jpg"),
+    ("27.jpg", "The Great Wave off Kanagawa \u00b7 Hokusai", "The Great Wave off Kanagawa", "Katsushika Hokusai", "c. 1831", "The Great Wave off Kanagawa.jpg"),
+    ("28.jpg", "Rain, Steam and Speed \u00b7 Turner", "Rain, Steam and Speed", "J. M. W. Turner", "1844", "Turner - Rain, Steam and Speed - National Gallery file.jpg"),
+    ("29.jpg", "The Oxbow \u00b7 Thomas Cole", "The Oxbow", "Thomas Cole", "1836", "Cole Thomas The Oxbow (The Connecticut River near Northampton 1836).jpg"),
+    ("30.jpg", "Among the Sierra Nevada \u00b7 Bierstadt", "Among the Sierra Nevada, California", "Albert Bierstadt", "1868", "Albert Bierstadt - Among the Sierra Nevada, California - Google Art Project.jpg"),
+    ("31.jpg", "Moonrise by the Sea \u00b7 Friedrich", "Moonrise by the Sea", "Caspar David Friedrich", "1822", "Caspar David Friedrich - Mondaufgang am Meer - Google Art Project.jpg"),
+    ("32.jpg", "Water Lily Pond \u00b7 Monet", "Water Lily Pond", "Claude Monet", "1917\u201319", "Water-lily Pond by Claude Monet, 1917-1919, Art Institute of Chicago.JPG"),
     ("40.jpg", "Stacks of Wheat \u00b7 Monet", "Stacks of Wheat (End of Summer)", "Claude Monet", "1890\u201391",
      "Claude Monet - Stacks of Wheat (End of Summer) - 1985.1103 - Art Institute of Chicago.jpg"),
     ("41.jpg", "Poppy Field \u00b7 Monet", "Poppy Field (Giverny)", "Claude Monet", "1890\u201391",
@@ -41,10 +52,19 @@ ART = [
      "Inokashira no ike benzaiten no yashiro LCCN2009615461.jpg"),
     ("51.jpg", "Cotopaxi \u00b7 Church", "Cotopaxi", "Frederic Edwin Church", "1862",
      "Frederic Edwin Church - Cotopaxi - Google Art Project.jpg"),
+    ("52.jpg", "Golden Summer, Eaglemont \u00b7 Streeton", "Golden Summer, Eaglemont", "Arthur Streeton", "1889", "Arthur Streeton - Golden summer, Eaglemont - Google Art Project.jpg"),
+    ("53.jpg", "Early Summer, Gorse in Bloom \u00b7 Streeton", "Early Summer, Gorse in Bloom", "Arthur Streeton", "1888", "Arthur Streeton - Early summer - gorse in bloom - Google Art Project.jpg"),
+    ("54.jpg", "Still Glides the Stream \u00b7 Streeton", "Still Glides the Stream, and Shall for Ever Glide", "Arthur Streeton", "1890", "Arthur Streeton - 'Still glides the stream, and shall for ever glide' - Google Art Project.jpg"),
+    ("56.jpg", "Violet and Gold \u00b7 McCubbin", "Violet and Gold", "Frederick McCubbin", "1911", "Frederick McCubbin - Violet and gold - Google Art Project.jpg"),
+    ("57.jpg", "The Camp, Sirius Cove \u00b7 Roberts", "The Camp, Sirius Cove", "Tom Roberts", "1899", "Tom Roberts - The camp, Sirius Cove - Google Art Project.jpg"),
+    ("58.jpg", "Pink Terraces \u00b7 Blomfield", "Pink Terraces", "Charles Blomfield", "1886", "Charles Blomfield - Pink Terraces - Google Art Project.jpg"),
+    ("59.jpg", "The Flood in the Darling \u00b7 Piguenit", "The Flood in the Darling 1890", "W. C. Piguenit", "1895", "Wc Piguenit - The flood in the Darling 1890 - Google Art Project.jpg"),
+    ("60.jpg", "The Storm \u00b7 Withers", "The Storm", "Walter Withers", "1896", "Walter Withers - The storm - Google Art Project.jpg"),
+    ("62.jpg", "Evening Shadows \u00b7 Johnstone", "Evening Shadows, Backwater of the Murray", "H. J. Johnstone", "1880", "H J. Johnstone - Evening shadows, backwater of the Murray, South Australia - Google Art Project.jpg"),
 ]
 
 
-def shrink(raw, quality=55):
+def shrink(raw, quality=75):
     """Cut to the saver's 2560x1440 frame; refuse a source that would need enlarging."""
     im = Image.open(io.BytesIO(raw)).convert("RGB")
     scale = max(SIZE[0] / im.width, SIZE[1] / im.height)
@@ -75,9 +95,9 @@ def download(url, tries=4):
 
 
 def sheet(rows, path):
-    """A 3x4 contact sheet of the 16:9 frames the saver shows."""
+    """A three-across contact sheet of the 16:9 frames the saver shows."""
     cw, ch, pad = 480, 270, 12
-    out = Image.new("RGB", (3 * cw + 4 * pad, 4 * ch + 5 * pad), (16, 16, 16))
+    out = Image.new("RGB", (3 * cw + 4 * pad, -(-len(rows) // 3) * (ch + pad) + pad), (16, 16, 16))
     for i, im in enumerate(rows):
         im = im.resize((cw, ch), Image.LANCZOS)
         out.paste(im, (pad + (i % 3) * (cw + pad), pad + (i // 3) * (ch + pad)))
@@ -87,7 +107,7 @@ def sheet(rows, path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(HERE, "..", "launcher", "assets", "art"))
-    ap.add_argument("--quality", type=int, default=55)
+    ap.add_argument("--quality", type=int, default=75)
     ap.add_argument("--sheet", help="write a contact sheet of the cropped 16:9 frames here")
     ap.add_argument("--pause", type=float, default=3, help="seconds between downloads")
     ap.add_argument("--skip-existing", action="store_true", help="keep valid files already in --out")

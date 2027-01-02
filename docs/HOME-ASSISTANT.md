@@ -40,13 +40,17 @@ Keys (all optional; an empty or missing value hides that tile):
 | `solar`, `battery`, `house` | `3.2`, `72`, `1.4` | top row of tiles: kW (one decimal), %, kW; while producing, `solar` also prints beside the battery line as `☀ 3.2 kW` |
 | `bat_power` | `1916` | signed watts: the battery mark is green charging, orange discharging, red below 20%; the words stay white |
 | `car`, `car_charging` | `54`, `1` | an EV's charge after the house load on Home, the screensaver and the Tizen pills: `🦈 54%`, green with `⚡` while `car_charging` is 1, amber under 25%; empty hides it. `ages.car` dims it only after a day, since a car reports when it wakes |
-| `inside`, `ac` | `24.5`, `cool` | bottom row: indoor temperature, air-con state |
+| `inside`, `ac`, `ac_to` | `24.5`, `cool`, `20` | bottom row: indoor temperature, air-con state and its set temperature; "Air con cooling to 20°" on Home and the screensaver |
 | `bins` | `General bins - out tonight` | "General" with `Tonight` / `Tomorrow` under it, in the one accent colour |
 | `rain` | `Dry right now - 0.0 mm today` | one line; a dry forecast collapses to "No rain expected" |
 | `next`, `next_at` | `Next: 6:30pm Training`, `1793239200` | one line, bracketed codes removed, "· in 2 h" from `next_at` |
 | `wind`, `wind_unit`, `humidity` | `14`, `km/h`, `62` | one line: "14 km/h · 62% humidity" |
 | `sunrise_at`, `sunset_at` | `1793239200` | one line: "Sunrise 6:12 AM · Sunset 6:12 PM", in the TV's 12/24-hour format |
 | `energy_today`, `battery_left` | `46.7`, `8 h 38 m` | one line "46.7 kWh today · 9 h left", the runway rounded to whole hours |
+| `self_powered` | `99` | the screensaver's line under the graph: "30.3 kWh today · 99% self-powered" |
+| `car_left`, `car_range` | `06:45`, `59` | beside the car on the screensaver: "Full in 6 h 45 m" while it charges, otherwise "59 km electric" |
+| `vacuum` | `cleaning` | a robot vacuum's state on the screensaver: Cleaning, Heading home, Paused, Needs help or Docked |
+| `events` | `[{"when": "All week", "title": "School holidays"}, {"when": "5:00pm", "title": "Dinner"}]` | the day's events on the screensaver, those with the same `when` on one line, three lines at most; without it the saver shows `next` |
 | `people`, `people_names` | `1`, `Matt` | last line: "Matt is home", "Matt & Caitlyn are home", "1 person home" - hidden when you have no person entities |
 | `alert` | `Washing done` | one amber pill beside the greeting; bins due tonight make their own |
 | `actions` | see "Quick actions" | up to four pressable chips in the sheet |
@@ -77,6 +81,17 @@ inside temperature, then a row of battery percentage, solar output and house loa
 generation and the battery's runway (`energy_today`, `battery_left`). The battery mark follows `bat_power`
 exactly as it does on the home screen; the battery, solar and house values dim after 15 minutes, the weather
 after an hour, and solar disappears at night rather than printing 0 kW. Any remote button leaves the saver.
+
+**The screensaver as a dashboard.** Set `saver_title` in the launcher config for a heading, and `day_json_url` for a
+small graph of the day in the right-hand corner. The file holds one figure in kW per ten minutes since midnight:
+
+```json
+{"date": "2027-01-02", "solar": [0, 0, 0.4], "house": [0.8, 0.7, 0.9]}
+```
+
+A file from another day, or none, hides the graph. Home Assistant's `statistics_short_term` table already has the
+five-minute averages to fill it from. Between 22:00 and 06:00 (while "dim at night" is on) the saver shows only the
+clock, the painting and any warning.
 
 The Tizen dashboard ([tizen/](../tizen/README.md)) reads this same file and nothing else, so a sensor you add here
 appears there without a second feed. It draws only what the snapshot carries and removes an element whose key is

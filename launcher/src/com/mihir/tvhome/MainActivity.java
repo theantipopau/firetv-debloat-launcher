@@ -187,12 +187,16 @@ public class MainActivity extends Activity {
     /** The snapshot on screen; the settings sheet re-applies it when a preference changes. */
     private JSONObject lastHa;
     private Frost haFrost;
-    private TextView haBig, haSub, haWeather, haForecast, haSun, haRain, haNext, haPeople;
-    private View haWeatherRow, haForecastRow, haSunRow, haRainRow, haNextRow, haPeopleRow;
+    private TextView haBig, haSub, haWeather, haSun, haRain, haNext, haPeople;
+    private View haWeatherRow, haSunRow, haRainRow, haNextRow, haPeopleRow;
     /** One wide energy card with a day's sparkline; the old solar/battery/home tiles live here. */
     private LinearLayout haEnergyCard;
     private TextView haEnergyLabel, haEnergyValue, haEnergySub;
     private Spark haSpark;
+    private DayGraph haDay;       // the day's file when there is one; the sparkline is the fallback
+    private WeekRow haWeek;
+    private volatile String dayRaw = "";
+    private volatile long dayAt;
     /** The action strip: up to four pressable commands, written into the snapshot by HA. */
     private LinearLayout haActions;
     private String haActionsSig = "";
@@ -2515,6 +2519,8 @@ public class MainActivity extends Activity {
         haSub.setSingleLine(true);
         haSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         haPanel.addView(haSub);
+        haWeek = new WeekRow(this, 16f, Typo.CAPTION, false);
+        haPanel.addView(haWeek, llp(-1, -2, 0, dp(10), 0, 0));
 
         View rule = new View(this);
         rule.setBackgroundColor(0x1FFFFFFF);
@@ -2550,10 +2556,6 @@ public class MainActivity extends Activity {
         haWeather = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haWeatherRow = haLine(R.drawable.ic_wind, haWeather, 1);
         haPanel.addView(haWeatherRow, llp(-1, -2, 0, dp(4), 0, 0));
-        haForecast = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
-        haForecast.setSingleLine(true);
-        haForecastRow = haLine(R.drawable.ic_calendar, haForecast, 1);
-        haPanel.addView(haForecastRow, llp(-1, -2, 0, dp(4), 0, 0));
         haSun = text(Typo.CAPTION, "sans-serif", 0xF2FFFFFF);
         haSunRow = haLine(R.drawable.ic_sun, haSun, 1);
         haPanel.addView(haSunRow, llp(-1, -2, 0, dp(4), 0, 0));
@@ -2608,6 +2610,9 @@ public class MainActivity extends Activity {
         card.addView(haEnergySub, llp(-1, -2, 0, dp(2), 0, 0));
         haSpark = new Spark(this);
         card.addView(haSpark, llp(-1, dp(22), 0, dp(2), 0, 0));
+        haDay = new DayGraph(this);
+        haDay.setVisibility(View.GONE);
+        card.addView(haDay, llp(-1, dp(40), 0, dp(4), 0, dp(4)));
         return card;
     }
 
@@ -2666,6 +2671,18 @@ public class MainActivity extends Activity {
         haPanel.setAlpha(0f);
         haPanel.animate().translationX(0).alpha(1f)
                 .setInterpolator(HomeTheme.ease()).setDuration(HomeTheme.MS_REVEAL).withLayer().start();
+        if (motion()) {
+            // The rows follow the panel in, top to bottom, and the day draws itself once it is there.
+            for (int i = 0; i < haPanel.getChildCount(); i++) {
+                View row = haPanel.getChildAt(i);
+                row.setAlpha(0f);
+                row.setTranslationX(dp(16));
+                row.animate().alpha(1f).translationX(0).setStartDelay(60 + i * HomeTheme.STAGGER)
+                        .setInterpolator(HomeTheme.ease()).setDuration(HomeTheme.MS_REVEAL).start();
+            }
+            haDay.hold();
+            handler.postDelayed(haDay::reveal, HomeTheme.MS_REVEAL + 160);
+        }
         // With actions on the sheet, start on the first one: the panel is a remote, and OK should
         // do something. With no actions it keeps its old role, and OK closes it.
         View first = firstActionView();
@@ -2729,6 +2746,14 @@ public class MainActivity extends Activity {
             long[] age = new long[1];
             String body = Net.text(url, 4000, 4000, Net.MAX_JSON_BYTES, age);
             long at = SystemClock.elapsedRealtime();
+            String dayUrl = getString(R.string.day_json_url);
+            if (!dayUrl.isEmpty() && (dayAt == 0 || at - dayAt > 300_000)) {   // it is rewritten every ten minutes
+                String day = Net.text(dayUrl, 4000, 4000, Net.MAX_JSON_BYTES);
+                if (day != null) {
+                    dayRaw = day;
+                    dayAt = at;
+                }
+            }
             // No answer: the last snapshot again, that much older, so its figures dim in time.
             String use = body != null ? body : haRaw;
             long extra = body != null ? age[0] : haRawAge + (at - haRawAt) / 1000;
@@ -2914,21 +2939,13 @@ public class MainActivity extends Activity {
         String acText = "";
         int acMark = R.drawable.ic_ac;
         if (!ac.isEmpty()) {
-            String low = ac.toLowerCase(Locale.US);
-            if (low.startsWith("off")) {
+            acText = Cards.acLine(ac, j.optString("ac_to", ""));
+            if (acText.isEmpty()) {
                 // Off is no news: the line carries the day's solar and the battery's runway instead.
                 String kwh = j.optString("energy_today", "");
                 acText = Cards.solarLine(kwh.isEmpty() ? "" : Times.kw(kwh), j.optString("battery_left", ""));
                 if (acText.isEmpty()) acText = "Air con off";
                 else acMark = R.drawable.ic_sun;
-            } else {
-                String verb = low.startsWith("cool") ? "cooling"
-                        : low.startsWith("heat") ? "heating"
-                        : low.startsWith("dry") ? "drying"
-                        : low.startsWith("fan") ? "fan only" : low;
-                // "to 22\u00B0" only when the snapshot carries the set point; today it does not.
-                String to = j.optString("ac_to", "");
-                acText = "Air con " + verb + (to.isEmpty() ? "" : " to " + to + "\u00B0");
             }
         }
         ((ImageView) ((ViewGroup) statusAcRow).getChildAt(0)).setImageResource(acMark);
@@ -2971,7 +2988,10 @@ public class MainActivity extends Activity {
         String inside = j.optString("inside", "");
         setHaTile(0, inside.isEmpty() ? "" : Times.deg(inside) + "\u00B0", inside, ages, HA_LABELS[0]);
         String ac = j.optString("ac", "");
-        setHaTile(1, ac.isEmpty() ? "" : capitalise(ac), ac, ages, HA_LABELS[1]);
+        // "Cool 20\u00B0": what it is doing and what it is set to, while it runs.
+        String acTo = Cards.acLine(ac, "").isEmpty() ? "" : j.optString("ac_to", "");
+        setHaTile(1, ac.isEmpty() ? "" : capitalise(ac) + (acTo.isEmpty() ? "" : " " + acTo + "\u00B0"),
+                ac, ages, HA_LABELS[1]);
         // One word of value, one line of label: "Tomorrow" over "General bins", never a wrapped cell.
         String bins = j.optString("bins", "");
         String due = Cards.binsDay(bins);
@@ -3001,20 +3021,14 @@ public class MainActivity extends Activity {
         // Outside, from the same weather entity the hero reads: wind, humidity, then the sun.
         String weather = Cards.weatherLine(j.optString("wind", ""), j.optString("wind_unit", ""),
                 j.optString("humidity", ""));
-        haWeatherRow.setVisibility(weather.isEmpty() ? View.GONE : View.VISIBLE);
+        // The sheet is all but full height: a row of actions takes the place of these two lines.
+        boolean tight = haActions.getVisibility() == View.VISIBLE;
+        haWeatherRow.setVisibility(weather.isEmpty() || tight ? View.GONE : View.VISIBLE);
         haWeather.setText(weather);
-        org.json.JSONArray fa = j.optJSONArray("forecast");
-        String[][] days = new String[fa == null ? 0 : fa.length()][];
-        for (int i = 0; i < days.length; i++) {
-            org.json.JSONObject d = fa.optJSONObject(i);
-            days[i] = d == null ? null : new String[] {d.optString("day", ""), d.optString("hi", ""), d.optString("lo", "")};
-        }
-        String week = Cards.forecastLine(days);
-        haForecastRow.setVisibility(week.isEmpty() ? View.GONE : View.VISIBLE);
-        haForecast.setText(week);
+        haWeek.show(j.optJSONArray("forecast"));
         long riseAt = j.optLong("sunrise_at", 0), setAt = j.optLong("sunset_at", 0);
         String sun = Cards.sunLine(riseAt, setAt, is24, java.time.ZoneId.systemDefault());
-        haSunRow.setVisibility(sun.isEmpty() ? View.GONE : View.VISIBLE);
+        haSunRow.setVisibility(sun.isEmpty() || tight ? View.GONE : View.VISIBLE);
         haSun.setText(sun);
 
         String rainRaw = j.optString("rain", "");
@@ -3097,7 +3111,11 @@ public class MainActivity extends Activity {
         String sub = live + (live.isEmpty() || left.isEmpty() ? "" : "\n") + left;
         haEnergySub.setText(sub);
         haEnergySub.setVisibility(sub.isEmpty() ? View.GONE : View.VISIBLE);
-        haSpark.setValues(sparkValues(j, now));
+        boolean day = haDay.show(dayRaw);
+        haDay.setVisibility(day ? View.VISIBLE : View.GONE);
+        haSpark.setVisibility(day ? View.GONE : View.VISIBLE);
+        float[] samples = sparkValues(j, now);   // kept up either way, for the day the file stops
+        if (!day) haSpark.setValues(samples);
     }
 
     /** A value that changed under a 3-second poll gets a soft pulse; identical text does nothing. */

@@ -3,7 +3,7 @@
 The collection is split by surface:
 
 - `launcher/assets/wallpapers/` — 22 landscape photographs for the home screen's slow slideshow.
-- `launcher/assets/art/` — 24 public-domain artworks for the screensaver.
+- `launcher/assets/art/` — 33 public-domain artworks for the screensaver.
 
 Photos and artworks from Wikimedia Commons, used under their free licences (featured pictures;
 paintings are public domain). Space imagery is deliberately not included.
@@ -67,3 +67,15 @@ screen. The link opens the full painting. `tools/fetch_art.py` downloads the set
 - `49.jpg` The Home of the Heron, 1893: George Inness, public domain. https://commons.wikimedia.org/wiki/File:George_Inness_-_The_Home_of_the_Heron_-_Google_Art_Project.jpg
 - `50.jpg` Snow at Benzaiten Shrine in Inokashira Pond, c. 1844–45: Utagawa Hiroshige, public domain. https://commons.wikimedia.org/wiki/File:Inokashira_no_ike_benzaiten_no_yashiro_LCCN2009615461.jpg
 - `51.jpg` Cotopaxi, 1862: Frederic Edwin Church, public domain. https://commons.wikimedia.org/wiki/File:Frederic_Edwin_Church_-_Cotopaxi_-_Google_Art_Project.jpg
+
+## Screensaver — Australia and New Zealand (`launcher/assets/art/`)
+
+- `52.jpg` Golden Summer, Eaglemont, 1889: Arthur Streeton, public domain. https://commons.wikimedia.org/wiki/File:Arthur_Streeton_-_Golden_summer%2C_Eaglemont_-_Google_Art_Project.jpg
+- `53.jpg` Early Summer, Gorse in Bloom, 1888: Arthur Streeton, public domain. https://commons.wikimedia.org/wiki/File:Arthur_Streeton_-_Early_summer_-_gorse_in_bloom_-_Google_Art_Project.jpg
+- `54.jpg` Still Glides the Stream, and Shall for Ever Glide, 1890: Arthur Streeton, public domain. https://commons.wikimedia.org/wiki/File:Arthur_Streeton_-_%27Still_glides_the_stream%2C_and_shall_for_ever_glide%27_-_Google_Art_Project.jpg
+- `56.jpg` Violet and Gold, 1911: Frederick McCubbin, public domain. https://commons.wikimedia.org/wiki/File:Frederick_McCubbin_-_Violet_and_gold_-_Google_Art_Project.jpg
+- `57.jpg` The Camp, Sirius Cove, 1899: Tom Roberts, public domain. https://commons.wikimedia.org/wiki/File:Tom_Roberts_-_The_camp%2C_Sirius_Cove_-_Google_Art_Project.jpg
+- `58.jpg` Pink Terraces, 1886: Charles Blomfield, public domain. https://commons.wikimedia.org/wiki/File:Charles_Blomfield_-_Pink_Terraces_-_Google_Art_Project.jpg
+- `59.jpg` The Flood in the Darling 1890, 1895: W. C. Piguenit, public domain. https://commons.wikimedia.org/wiki/File:Wc_Piguenit_-_The_flood_in_the_Darling_1890_-_Google_Art_Project.jpg
+- `60.jpg` The Storm, 1896: Walter Withers, public domain. https://commons.wikimedia.org/wiki/File:Walter_Withers_-_The_storm_-_Google_Art_Project.jpg
+- `62.jpg` Evening Shadows, Backwater of the Murray, 1880: H. J. Johnstone, public domain. https://commons.wikimedia.org/wiki/File:H_J._Johnstone_-_Evening_shadows%2C_backwater_of_the_Murray%2C_South_Australia_-_Google_Art_Project.jpg

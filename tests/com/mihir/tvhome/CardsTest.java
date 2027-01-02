@@ -6,6 +6,7 @@ public final class CardsTest {
 
     public static void main(String[] args) {
         gridDraw();
+        saverLines();
         nowCard();
         car();
         artworkOrder();
@@ -165,6 +166,27 @@ public final class CardsTest {
         eq("the whole last hour", "60 min left", Cards.timeLeft(13_600, 10_000));
         eq("not before it", "", Cards.timeLeft(13_661, 10_000));
         eq("not once it is over", "", Cards.timeLeft(10_000, 10_000));
+    }
+
+    private static void saverLines() {
+        eq("cooling", "Air con cooling to 20\u00B0", Cards.acLine("cool", "20"));
+        eq("heating", "Air con heating to 26\u00B0", Cards.acLine("Heat", "26"));
+        eq("no set point", "Air con fan only", Cards.acLine("fan_only", ""));
+        eq("off says nothing", "", Cards.acLine("off", "20"));
+        eq("nor does a lost unit", "", Cards.acLine("unavailable", null));
+        eq("the day in one line", "30.3 kWh today \u00B7 99% self-powered", Cards.dayLine("30.3", "99"));
+        eq("before sunrise", "0% self-powered", Cards.dayLine("0.0", "0"));
+        eq("no percentage", "4.0 kWh today", Cards.dayLine("4", "unknown"));
+        eq("nothing known", "", Cards.dayLine(null, null));
+        eq("on the plug", "Full in 6 h 45 m", Cards.carStatus(true, "06:45", "59"));
+        eq("minutes only", "Full in 5 m", Cards.carStatus(true, "0:05", ""));
+        eq("whole hours", "Full in 2 h", Cards.carStatus(true, "02:00", ""));
+        eq("no estimate", "Charging", Cards.carStatus(true, "00:00", ""));
+        eq("unplugged", "59 km electric", Cards.carStatus(false, "", "59.0"));
+        eq("no range", "", Cards.carStatus(false, "06:45", "unavailable"));
+        eq("a stuck vacuum", "Needs help", Cards.vacuumStatus("error"));
+        eq("a docked one", "Docked", Cards.vacuumStatus("docked"));
+        eq("no vacuum", "", Cards.vacuumStatus("unavailable"));
     }
 
     private static void gridDraw() {

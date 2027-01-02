@@ -36,7 +36,7 @@ final class Times {
         if (s == null) return "";
         return s.replaceAll("\\[[^\\]]*\\]", " ")
                 .replaceAll("\\s+", " ")
-                .replaceFirst("(?i)\\ball day (?=\\w)", "All day \u00B7 ")
+                .replaceFirst("(?i)\\ball (day|week) (?=\\w)", "All $1 \u00B7 ")
                 .trim();
     }
 
@@ -139,6 +139,27 @@ final class Times {
         String rel = relative(atSec, nowSec);
         if (rel.isEmpty()) return text;
         return text.isEmpty() ? rel : text + " \u00B7 " + rel;
+    }
+
+    /**
+     * Today's events, {when, title} each, with those at the same time sharing a line:
+     * "All week \u00B7 School holidays, Roadworks" above "17:00 \u00B7 Dinner". Three lines at most.
+     */
+    static String eventLines(String[][] events, boolean is24) {
+        java.util.Map<String, String> lines = new java.util.LinkedHashMap<>();
+        for (String[] e : events) {
+            if (e == null) continue;
+            String when = wallClock(e[0].trim(), is24), title = cleanCalendar(e[1]);
+            if (title.isEmpty() || !lines.containsKey(when) && lines.size() == 3) continue;
+            lines.merge(when, title, (a, b) -> a + ", " + b);
+        }
+        StringBuilder out = new StringBuilder();
+        for (java.util.Map.Entry<String, String> l : lines.entrySet()) {
+            if (out.length() > 0) out.append('\n');
+            if (!l.getKey().isEmpty()) out.append(l.getKey()).append(" \u00B7 ");
+            out.append(l.getValue());
+        }
+        return out.toString();
     }
 
     /**

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A robot vacuum from above, drawn for this project to sit with the other line marks. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="75"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M130,480a350,350 0 1 0 700,0a350,350 0 1 0 -700,0M190,620H770" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M390,380a90,90 0 1 0 180,0a90,90 0 1 0 -180,0" />
+</vector>

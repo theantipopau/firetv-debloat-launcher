@@ -286,6 +286,64 @@ final class Cards {
         }
     }
 
+    /** "Air con cooling to 20\u00B0", the same words on Home and the screensaver; empty when it is off. */
+    static String acLine(String mode, String to) {
+        String low = mode == null ? "" : mode.trim().toLowerCase(Locale.US);
+        if (low.isEmpty() || low.startsWith("off") || low.startsWith("un")) return "";
+        String verb = low.startsWith("cool") ? "cooling"
+                : low.startsWith("heat") ? "heating"
+                : low.startsWith("dry") ? "drying"
+                : low.startsWith("fan") ? "fan only" : low;
+        return "Air con " + verb + (to == null || to.trim().isEmpty() ? "" : " to " + to.trim() + "\u00B0");
+    }
+
+    /** What the day's solar did, under the screensaver's graph: "30.3 kWh today \u00B7 99% self-powered". */
+    static String dayLine(String kwh, String selfPowered) {
+        StringBuilder b = new StringBuilder();
+        double k = figure(kwh), s = figure(selfPowered);
+        if (k > 0) join(b, String.format(Locale.US, "%.1f kWh today", k));
+        if (s >= 0 && s <= 100) join(b, Math.round(s) + "% self-powered");
+        return b.toString();
+    }
+
+    /** The words beside the car's charge: "Full in 6 h 45 m" on the plug, otherwise "59 km electric". */
+    static String carStatus(boolean charging, String left, String rangeKm) {
+        if (charging) {
+            if (left == null || !left.matches("\\d{1,2}:[0-5]\\d")) return "Charging";
+            int h = Integer.parseInt(left.substring(0, left.indexOf(':')));
+            int m = Integer.parseInt(left.substring(left.indexOf(':') + 1));
+            if (h + m == 0) return "Charging";
+            return "Full in " + (h > 0 ? h + " h" : "") + (h > 0 && m > 0 ? " " : "") + (m > 0 ? m + " m" : "");
+        }
+        double km = figure(rangeKm);
+        return km > 0 ? Math.round(km) + " km electric" : "";
+    }
+
+    /** Home Assistant's word for a vacuum, as people say it; empty when it has none. */
+    static String vacuumStatus(String state) {
+        switch (state == null ? "" : state) {
+            case "cleaning": return "Cleaning";
+            case "returning": return "Heading home";
+            case "paused": return "Paused";
+            case "error": return "Needs help";
+            case "docked": case "idle": return "Docked";
+            default: return "";
+        }
+    }
+
+    private static void join(StringBuilder b, String part) {
+        if (b.length() > 0) b.append(" \u00B7 ");
+        b.append(part);
+    }
+
+    private static double figure(String raw) {
+        try {
+            return Double.parseDouble(raw.trim());
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
     /** Dim a glance value once its entity is older than the staleness limit. */
     static float glanceAlpha(long ageSec) {
         return Times.stale(ageSec) ? 0.4f : 1f;
