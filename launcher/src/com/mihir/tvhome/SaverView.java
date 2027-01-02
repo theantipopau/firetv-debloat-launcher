@@ -34,17 +34,26 @@ import java.util.Random;
  *
  * The home screen rotates the landscape photographs; the saver deliberately shows the other half
  * of the collection - the paintings - so resting the TV is a gallery rather than another photo.
+ * It doubles as the house's dashboard: a heading, and the day's solar and load drawn on the right.
+ * Late at night all of that goes, leaving the clock, the painting and any weather warning.
  * A quiet caption names the canvas for a few seconds after each change, then fades away.
  * The type and margins are the home screen's own ({@link Typo}, {@link HomeTheme}), scaled the same
  * way, so the saver reads as that screen dimmed rather than as a second app.
  */
 public class SaverView extends FrameLayout {
     private static final String ART_DIR = "art";
-    private static final float WALL_ALPHA = 0.72f;
+    private static final float WALL_ALPHA = 0.82f;
+    private static final int DAY_W = 312;   // dp: the graph, and what the block on the left must leave clear
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Random rnd = new Random();
     private final TextView clock, meridian, date, weather, warning, energyToday, next, credit;
+    private final TextView title, forecast, air, dayFigures;
+    private final WeekRow week;
+    private final TextView[][] status = new TextView[2][];   // the car, the vacuum: {name, words}
+    private final ImageView[] statusMark = new ImageView[2];
+    private final DayGraph graph;
+    private final LinearLayout day;
     private final TextView batteryValue, solarValue, houseValue, carValue;
     private final ImageView batteryMark, solarMark, houseMark;
     private final LinearLayout block, clockRow, energyRow, batteryItem, solarItem, houseItem, carItem;
@@ -79,7 +88,7 @@ public class SaverView extends FrameLayout {
         // white legible on a wheatfield or a sunset without hiding the canvas above it.
         wash = new View(c);
         wash.setBackground(HomeTheme.bottomWash());
-        addView(wash, new LayoutParams(-1, dp(300), Gravity.BOTTOM));
+        addView(wash, new LayoutParams(-1, dp(360), Gravity.BOTTOM));
 
         block = new LinearLayout(c);
         block.setOrientation(LinearLayout.VERTICAL);
@@ -108,14 +117,18 @@ public class SaverView extends FrameLayout {
 
         weather = label(Typo.CAPTION, Typo.regular(c), HomeTheme.TEXT_90);
         // The same mark the home screen's weather line carries, so the two lines read as one.
-        Drawable th = c.getDrawable(R.drawable.ic_thermo).mutate();
-        int thPx = dp(18);
-        th.setBounds(0, 0, thPx, thPx);
-        weather.setCompoundDrawables(th, null, null, null);
-        weather.setCompoundDrawablePadding(thPx / 2);
-        weather.setCompoundDrawableTintList(ColorStateList.valueOf(HomeTheme.TEXT_70));
+        lead(weather, R.drawable.ic_thermo);
         weather.setVisibility(GONE);   // an empty line must not leave its thermometer mark alone
         block.addView(weather, top(18));
+
+        air = label(Typo.CAPTION, Typo.regular(c), HomeTheme.TEXT_90);
+        lead(air, R.drawable.ic_ac);
+        air.setVisibility(GONE);
+        block.addView(air, top(10));
+
+        forecast = label(Typo.CAPTION, Typo.regular(c), HomeTheme.TEXT_70);
+        forecast.setVisibility(GONE);
+        block.addView(forecast, top(8));
 
         // A Bureau warning, in the amber of Home's pill, under the weather it is about.
         warning = label(Typo.CAPTION, Typo.medium(c), HomeTheme.BAT_ORANGE);
@@ -152,6 +165,9 @@ public class SaverView extends FrameLayout {
 
         next = label(Typo.CAPTION, Typo.regular(c), HomeTheme.ACCENT);
         next.setVisibility(GONE);
+        next.setSingleLine(false);   // one line for each kind of event, "All week" apart from "17:00"
+        next.setMaxLines(3);
+        next.setLineSpacing(dp(4), 1f);
         block.addView(next, top(12));
 
         // A gallery label, not a HUD: the title and painter fade in when the canvas changes and
@@ -177,6 +193,47 @@ public class SaverView extends FrameLayout {
         LayoutParams bp = new LayoutParams(-1, -2, Gravity.START | Gravity.BOTTOM);
         bp.setMargins(safe, 0, safe, dp(HomeTheme.DOCK_BOTTOM * HomeTheme.UI_SCALE));
         addView(block, bp);
+
+        // The right-hand corner: the day as a graph, on the painting itself. No card, no box.
+        day = new LinearLayout(c);
+        day.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout key = new LinearLayout(c);
+        TextView solarKey = label(15f, Typo.medium(c), DayGraph.SOLAR);
+        solarKey.setText("Solar");
+        key.addView(solarKey);
+        TextView houseKey = label(15f, Typo.medium(c), DayGraph.HOUSE);
+        houseKey.setText("House");
+        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(-2, -2);
+        kp.leftMargin = dp(16);
+        key.addView(houseKey, kp);
+        week = new WeekRow(c, 14f, 16f, true);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-1, -2);
+        wp.bottomMargin = dp(24);
+        day.addView(week, wp);
+        day.addView(key);
+        graph = new DayGraph(c);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, dp(48));
+        gp.topMargin = dp(8);
+        day.addView(graph, gp);
+        dayFigures = label(16f, Typo.regular(c), HomeTheme.TEXT_90);
+        Typo.numbers(dayFigures);
+        day.addView(dayFigures, top(12));
+        // The car and the vacuum side by side, each a mark with two small lines.
+        LinearLayout pair = new LinearLayout(c);
+        for (int i = 0; i < 2; i++) pair.addView(statusItem(i), new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
+        pp.topMargin = dp(18);
+        day.addView(pair, pp);
+        day.setVisibility(GONE);
+        LayoutParams dyp = new LayoutParams(dp(DAY_W), -2, Gravity.END | Gravity.BOTTOM);
+        dyp.setMargins(0, 0, safe, dp(HomeTheme.DOCK_BOTTOM * HomeTheme.UI_SCALE));
+        addView(day, dyp);
+
+        title = label(Typo.SECTION, Typo.medium(c), HomeTheme.TEXT_90);
+        title.setText(R.string.saver_title);
+        LayoutParams tp = new LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        tp.setMargins(safe, safe, safe, 0);
+        addView(title, tp);
 
         LayoutParams cp = new LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         cp.setMargins(safe, dp(HomeTheme.SAFE * HomeTheme.UI_SCALE), safe, 0);
@@ -254,6 +311,16 @@ public class SaverView extends FrameLayout {
         return t;
     }
 
+    /** A small mark before the words, in the line's own quiet white. */
+    private void lead(TextView t, int res) {
+        Drawable d = getContext().getDrawable(res).mutate();
+        int px = dp(18);
+        d.setBounds(0, 0, px, px);
+        t.setCompoundDrawables(d, null, null, null);
+        t.setCompoundDrawablePadding(px / 2);
+        t.setCompoundDrawableTintList(ColorStateList.valueOf(HomeTheme.TEXT_70));
+    }
+
     private ImageView mark(int res, int tint) {
         ImageView v = new ImageView(getContext());
         v.setImageResource(res);
@@ -273,6 +340,49 @@ public class SaverView extends FrameLayout {
         return row;
     }
 
+    private View statusItem(int i) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        statusMark[i] = mark(i == 0 ? R.drawable.ic_shark : R.drawable.ic_vacuum,
+                i == 0 ? HomeTheme.SHARK : HomeTheme.TEXT_70);
+        row.addView(statusMark[i], new LinearLayout.LayoutParams(dp(22), dp(22)));
+        LinearLayout words = new LinearLayout(getContext());
+        words.setOrientation(LinearLayout.VERTICAL);
+        status[i] = new TextView[] {label(16f, Typo.regular(getContext()), HomeTheme.TEXT_90),
+                label(14f, Typo.regular(getContext()), HomeTheme.TEXT_70)};
+        words.addView(status[i][0], top(0));   // as wide as its own words, not as the line below
+        words.addView(status[i][1], top(4));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.leftMargin = dp(10);
+        row.addView(words, p);
+        return row;
+    }
+
+    /** {@code name} empty hides the item. */
+    private void status(int i, String name, String words) {
+        ((View) statusMark[i].getParent()).setVisibility(name.isEmpty() ? GONE : VISIBLE);
+        say(status[i][0], name);
+        say(status[i][1], words);
+        status[i][1].setVisibility(words.isEmpty() ? GONE : VISIBLE);
+    }
+
+    /** New words dissolve in place of the old ones; the first words, and unchanged ones, just stand. */
+    private static void say(TextView t, String words) {
+        String was = t.getTag() == null ? "" : (String) t.getTag();
+        if (words.equals(was)) return;
+        t.setTag(words);
+        if (was.isEmpty() || words.isEmpty() || !t.isShown()) {
+            t.animate().cancel();
+            t.setAlpha(1f);
+            t.setText(words);
+            return;
+        }
+        t.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+            t.setText((String) t.getTag());
+            t.animate().alpha(1f).setDuration(420).withEndAction(null).start();
+        }).start();
+    }
+
     private LinearLayout.LayoutParams top(int value) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.topMargin = dp(value);
@@ -283,7 +393,13 @@ public class SaverView extends FrameLayout {
         if (running) return;
         running = true;
         late = lateNow();
-        block.setAlpha(late ? 0.7f : 1f);
+        // The words arrive after the painting: the heading, then the clock and its lines rising a little.
+        title.setAlpha(0f);
+        title.animate().alpha(1f).setStartDelay(300).setDuration(900).start();
+        block.setAlpha(0f);
+        block.setTranslationY(dp(10));
+        block.animate().alpha(late ? 0.7f : 1f).translationY(0).setStartDelay(500).setDuration(1100)
+                .setInterpolator(HomeTheme.settle()).start();
         loadWall();
         fetchInfo();
         tick = new Runnable() {
@@ -313,13 +429,14 @@ public class SaverView extends FrameLayout {
         java.time.ZoneId zone = java.time.ZoneId.systemDefault();
         boolean is24 = android.text.format.DateFormat.is24HourFormat(getContext());
         String digits = Times.clockDigits(sec, is24, zone);
-        if (digits.contentEquals(clock.getText())) return;   // once a minute, not sixty layouts
-        clock.setText(digits);
+        if (digits.equals(clock.getTag())) return;   // once a minute, not sixty layouts
+        say(clock, digits);
         boolean night = lateNow();
         if (night != late) {
             late = night;
             wall.animate().alpha(wallAlpha()).setDuration(8000).start();
-            block.animate().alpha(late ? 0.7f : 1f).setDuration(8000).start();
+            block.animate().alpha(late ? 0.7f : 1f).setStartDelay(0).setDuration(8000).start();
+            fetchInfo();   // the dashboard leaves late at night and is back in the morning
         }
         // The home screen leaves the meridian off deliberately. The saver is the one screen that
         // can be read many hours later, so 9:00 there should not be a guess between morning and night.
@@ -335,9 +452,10 @@ public class SaverView extends FrameLayout {
      */
     private void shift() {
         int span = dp(48);
-        block.animate().translationX(rnd.nextInt(span) - span / 2f)
-                .translationY(rnd.nextInt(span) - span / 2f)
-                .setDuration(4000).start();
+        float x = rnd.nextInt(span) - span / 2f, y = rnd.nextInt(span) - span / 2f;
+        for (View v : new View[]{block, day, title}) {   // together, so they never drift into each other
+            v.animate().translationX(x).translationY(y).setStartDelay(0).setDuration(4000).start();
+        }
     }
 
     /**
@@ -381,7 +499,7 @@ public class SaverView extends FrameLayout {
         new Thread(() -> {
             try (InputStream is = getContext().getAssets().open(name)) {
                 BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inPreferredConfig = Bitmap.Config.RGB_565;
+                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 final Bitmap bm = BitmapFactory.decodeStream(is, null, o);
                 if (bm == null) return;
                 final int dark = HomeTheme.washFor(bm);
@@ -403,6 +521,8 @@ public class SaverView extends FrameLayout {
                     old.animate().alpha(0f).setDuration(4000)
                             .withEndAction(() -> old.setImageDrawable(null)).start();
                     drift();
+                    // Not while the corner is still fading in: it draws its own graph as it arrives.
+                    if (day.getVisibility() == VISIBLE && day.getAlpha() == 1f) graph.reveal();
                     h.removeCallbacks(creditFade);
                     credit.animate().cancel();
                     if (creditText.isEmpty()) {
@@ -427,9 +547,11 @@ public class SaverView extends FrameLayout {
      */
     private void fitNext(String text) {
         int avail = getResources().getDisplayMetrics().widthPixels
-                - 2 * dp(HomeTheme.SAFE * HomeTheme.UI_SCALE);
+                - 2 * dp(HomeTheme.SAFE * HomeTheme.UI_SCALE)
+                - (day.getVisibility() == VISIBLE ? dp(DAY_W + 24) : 0);
         next.setTextSize(TypedValue.COMPLEX_UNIT_SP, Typo.CAPTION);
-        float width = next.getPaint().measureText(text);
+        float width = 0;
+        for (String line : text.split("\n")) width = Math.max(width, next.getPaint().measureText(line));
         if (avail > 0 && width > avail) {
             float sp = Math.max(14f, (float) Math.floor(Typo.CAPTION * avail / width));
             next.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
@@ -452,13 +574,18 @@ public class SaverView extends FrameLayout {
                 rawAt = at;
             }
             if (raw == null) return;
+            final String dayUrl = getContext().getString(R.string.day_json_url);
+            final String dayBody = dayUrl.isEmpty() ? null : Net.text(dayUrl, 2500, 3500, Net.MAX_JSON_BYTES);
             try {
                 // Not answering: the same figures, that much older, so they dim in time.
                 final JSONObject j = Snapshot.aged(raw, rawAge + (at - rawAt) / 1000);
                 final JSONObject ages = j.optJSONObject("ages");
                 final String line = weatherLine(j);
-                final String nextEvent = Times.cleanCalendar(clean(j.optString("next", "")));
+                final String today = Snapshot.events(j, android.text.format.DateFormat.is24HourFormat(getContext()));
+                final String nextEvent = today.isEmpty()
+                        ? Times.cleanCalendar(clean(j.optString("next", ""))) : today;
                 final String cond = j.optString("condition", "");
+                final String days = Snapshot.week(j);
                 final String alert = clean(j.optString("alert", ""));
                 final boolean fx = getContext().getSharedPreferences("launcher", Context.MODE_PRIVATE)
                         .getBoolean("weather_fx", true);
@@ -472,15 +599,58 @@ public class SaverView extends FrameLayout {
                     boolean wet = fx && TimeOfDay.raining(cond);
                     rain.setRain(wet, TimeOfDay.drops(cond));
                     rain.setStorm(wet && TimeOfDay.stormy(cond));
+                    applyDay(dayBody, j);
+                    title.setVisibility(late ? GONE : VISIBLE);
+                    if (late) {   // a dark room wants a clock, not a dashboard; the warning above stays
+                        for (View v : new View[]{weather, air, forecast, energyRow, energyToday, next}) v.setVisibility(GONE);
+                        return;
+                    }
                     weather.setVisibility(line.isEmpty() ? GONE : VISIBLE);
+                    String ac = Cards.acLine(clean(j.optString("ac", "")), j.optString("ac_to", ""));
+                    say(air, ac);
+                    air.setVisibility(ac.isEmpty() ? GONE : VISIBLE);
+                    forecast.setText(days);
+                    // The columns on the right say it better; the line is for a saver without them.
+                    forecast.setVisibility(days.isEmpty() || day.getVisibility() == VISIBLE ? GONE : VISIBLE);
                     weather.setAlpha(Times.staleWeather(age(ages, "temp")) ? HomeTheme.STALE : 1f);
                     applyEnergy(j, ages);
-                    next.setText(nextEvent);
+                    say(next, nextEvent);
                     next.setVisibility(nextEvent.isEmpty() ? GONE : VISIBLE);
                     if (!nextEvent.isEmpty()) fitNext(nextEvent);
                 });
             } catch (Exception ignored) { }
         }).start();
+    }
+
+    /** Today's graph and its two lines. Yesterday's file, or none, hides the corner. */
+    private void applyDay(String body, JSONObject j) {
+        boolean show = !late && graph.show(body);
+        boolean arriving = show && day.getVisibility() != VISIBLE;
+        day.setVisibility(show ? VISIBLE : GONE);
+        if (arriving) {
+            day.setAlpha(0f);
+            day.animate().alpha(1f).setStartDelay(900).setDuration(900).start();
+            h.postDelayed(graph::reveal, 1100);
+            graph.hold();
+        }
+        LayoutParams p = (LayoutParams) block.getLayoutParams();
+        int right = dp(HomeTheme.SAFE * HomeTheme.UI_SCALE) + (show ? dp(DAY_W + 24) : 0);
+        if (p.rightMargin != right) {
+            p.rightMargin = right;
+            block.setLayoutParams(p);
+        }
+        if (!show) return;
+        week.show(j.optJSONArray("forecast"));
+        String figures = Cards.dayLine(j.optString("energy_today", ""), j.optString("self_powered", ""));
+        say(dayFigures, figures);
+        dayFigures.setVisibility(figures.isEmpty() ? GONE : VISIBLE);
+        String car = clean(j.optString("car", ""));
+        boolean charging = "1".equals(j.optString("car_charging", ""));
+        String label = Cards.carPercent(car);   // no bolt: the words under it say it is charging
+        status(0, label.isEmpty() ? "" : "Shark " + label,
+                Cards.carStatus(charging, j.optString("car_left", ""), j.optString("car_range", "")));
+        String vacuum = Cards.vacuumStatus(j.optString("vacuum", ""));
+        status(1, vacuum.isEmpty() ? "" : "Vacuum", vacuum);
     }
 
     private String weatherLine(JSONObject j) {
@@ -514,7 +684,7 @@ public class SaverView extends FrameLayout {
                     .getBoolean("bat_positive_charging", Batteries.DEFAULT_POSITIVE_IS_CHARGING);
             int state = Batteries.state(soc, watts, posCharge);
             boolean stale = Times.stale(age(ages, "battery"));
-            batteryValue.setText(Math.round(soc) + "%");
+            say(batteryValue, Math.round(soc) + "%");
             batteryMark.setImageResource(state == Batteries.CHARGING && !stale
                     ? R.drawable.ic_battery_charging : R.drawable.ic_battery_level);
             batteryMark.setImageLevel(Batteries.level(soc));
@@ -527,7 +697,7 @@ public class SaverView extends FrameLayout {
         boolean producing = !solar.isEmpty() && number(solar, 0) > 0.05;
         solarItem.setVisibility(producing ? VISIBLE : GONE);
         if (producing) {
-            solarValue.setText(Times.kw(solar) + " kW");
+            say(solarValue, Times.kw(solar) + " kW");
             solarItem.setAlpha(Times.stale(age(ages, "solar")) ? HomeTheme.STALE : 1f);
         }
 
@@ -535,7 +705,7 @@ public class SaverView extends FrameLayout {
         boolean hasHouse = !house.isEmpty();
         houseItem.setVisibility(hasHouse ? VISIBLE : GONE);
         if (hasHouse) {
-            houseValue.setText(Times.kw(house) + " kW");
+            say(houseValue, Times.kw(house) + " kW");
             houseItem.setAlpha(Times.stale(age(ages, "house")) ? HomeTheme.STALE : 1f);
             // Amber while the house is pulling from the grid, as on Home.
             boolean grid = Cards.onGrid(j.optString("grid", "")) && !Times.stale(age(ages, "grid"));
@@ -544,7 +714,8 @@ public class SaverView extends FrameLayout {
 
         String car = clean(j.optString("car", ""));
         String carPct = Cards.carPercent(car);
-        carItem.setVisibility(carPct.isEmpty() ? GONE : VISIBLE);
+        // With the right-hand corner up, the car has its own place there.
+        carItem.setVisibility(carPct.isEmpty() || day.getVisibility() == VISIBLE ? GONE : VISIBLE);
         if (!carPct.isEmpty()) {
             boolean charging = "1".equals(j.optString("car_charging", ""));
             carValue.setText(Cards.carLabel(car, charging));
@@ -558,7 +729,9 @@ public class SaverView extends FrameLayout {
 
         String today = clean(j.optString("energy_today", ""));
         String left = clean(j.optString("battery_left", ""));
-        String detail = Cards.solarLine(today.isEmpty() ? "" : Times.kw(today), left);
+        // The graph's own line says what the day made; here it would be the same figure twice.
+        boolean told = today.isEmpty() || day.getVisibility() == VISIBLE;
+        String detail = Cards.solarLine(told ? "" : Times.kw(today), left);
         energyToday.setText(detail);
         energyToday.setVisibility(detail.isEmpty() ? GONE : VISIBLE);
     }
@@ -605,6 +778,15 @@ public class SaverView extends FrameLayout {
             case "49.jpg": return "The Home of the Heron \u00B7 Inness";
             case "50.jpg": return "Snow at Benzaiten Shrine \u00B7 Hiroshige";
             case "51.jpg": return "Cotopaxi \u00B7 Church";
+            case "52.jpg": return "Golden Summer, Eaglemont \u00B7 Streeton";
+            case "53.jpg": return "Early Summer, Gorse in Bloom \u00B7 Streeton";
+            case "54.jpg": return "Still Glides the Stream \u00B7 Streeton";
+            case "56.jpg": return "Violet and Gold \u00B7 McCubbin";
+            case "57.jpg": return "The Camp, Sirius Cove \u00B7 Roberts";
+            case "58.jpg": return "Pink Terraces \u00B7 Blomfield";
+            case "59.jpg": return "The Flood in the Darling \u00B7 Piguenit";
+            case "60.jpg": return "The Storm \u00B7 Withers";
+            case "62.jpg": return "Evening Shadows \u00B7 Johnstone";
             default: return "";
         }
     }

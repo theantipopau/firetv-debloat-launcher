@@ -22,4 +22,26 @@ final class Snapshot {
         for (String k : TIMED) ages.put(k, ages.optLong(k, 0) + extraSec);
         return j;
     }
+
+    /** The days after today in one line, for the sheet and the screensaver; empty when there is no forecast. */
+    static String week(JSONObject j) {
+        org.json.JSONArray a = j.optJSONArray("forecast");
+        String[][] days = new String[a == null ? 0 : a.length()][];
+        for (int i = 0; i < days.length; i++) {
+            JSONObject d = a.optJSONObject(i);
+            days[i] = d == null ? null : new String[] {d.optString("day", ""), d.optString("hi", ""), d.optString("lo", "")};
+        }
+        return Cards.forecastLine(days);
+    }
+
+    /** Today's events, a line for each time; empty when the snapshot has no list. */
+    static String events(JSONObject j, boolean is24) {
+        org.json.JSONArray a = j.optJSONArray("events");
+        String[][] all = new String[a == null ? 0 : a.length()][];
+        for (int i = 0; i < all.length; i++) {
+            JSONObject e = a.optJSONObject(i);
+            all[i] = e == null ? null : new String[] {e.optString("when", ""), e.optString("title", "")};
+        }
+        return Times.eventLines(all, is24);
+    }
 }

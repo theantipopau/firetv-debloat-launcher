@@ -3,6 +3,26 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.13 — 2027-01-02
+
+### Added
+- **The screensaver doubles as a dashboard.** A heading of your own (`saver_title`), a small graph of the day's
+  solar and house load (`day_json_url`), five days' forecast, the car and the robot vacuum, and the whole day's
+  events instead of only the next. All optional, and nothing sits in a box.
+- **Quiet motion on the screensaver.** The words arrive after the painting, the graph draws itself from midnight to
+  now (again with each new painting), a dot marks now, and figures that change dissolve instead of jumping.
+- **Nine paintings of Australia and New Zealand**, by Streeton, McCubbin, Roberts, Withers, Piguenit, Johnstone and
+  Blomfield.
+- **The air con says what it is set to** (`ac_to`): "Air con cooling to 20°" on Home and the screensaver.
+- **The Home Assistant panel** has the same solar and house graph and a five-day forecast with icons, and its rows
+  arrive one after another.
+
+### Changed
+- Late at night the screensaver keeps only the clock, the painting and any weather warning.
+- Paintings are a little brighter and drawn in full colour, so skies no longer band; eleven of the older files are
+  replaced with larger copies.
+- An event that runs for days can say "All week".
+
 ## 1.7.12 — 2026-12-28
 
 ### Added

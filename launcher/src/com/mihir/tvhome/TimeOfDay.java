@@ -32,10 +32,10 @@ final class TimeOfDay {
         return mix(GOLD, DUSK, (1200 - Math.max(s, 0)) / 1200f);
     }
 
-    private static final String[] STORM = {"14.jpg", "28.jpg", "29.jpg"};   // crows, Turner's rain, the Oxbow
+    private static final String[] STORM = {"14.jpg", "28.jpg", "29.jpg", "60.jpg"};   // crows, Turner's rain, the Oxbow, Withers
     private static final String[] NIGHT_ART = {"16.jpg", "25.jpg", "31.jpg"};   // nocturne, Rhone, moonrise
     private static final String[] MORNING = {"26.jpg", "47.jpg"};   // Impression, Sunrise; morning mist
-    private static final String[] EVENING = {"18.jpg", "51.jpg"};   // the Temeraire, Cotopaxi
+    private static final String[] EVENING = {"18.jpg", "51.jpg", "59.jpg", "62.jpg"};   // the Temeraire, Cotopaxi, the Darling, the Murray
 
     /** The screensaver's paintings that suit the hour and the sky; empty when any will do. */
     static String[] paintings(int hour, String condition) {

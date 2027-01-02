@@ -71,4 +71,8 @@
 
     <!-- Tiles per row in the apps list. -->
     <integer name="columns">5</integer>
+    <!-- Optional: the day so far for the screensaver graph, see docs/HOME-ASSISTANT.md. Empty hides it. -->
+    <string name="day_json_url" translatable="false"></string>
+    <!-- A quiet heading on the screensaver, such as "Our Dashboard". Empty shows none. -->
+    <string name="saver_title" translatable="false"></string>
 </resources>
