@@ -3,6 +3,15 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.14 — 2027-01-02
+
+### Added
+- **The screen behind follows the card you are on.** Resting on a live, Plex or Continue Watching card puts its
+  picture across the whole screen; moving between cards dissolves one into the next, and leaving brings the
+  wallpaper back.
+- **The dock lights up in the app's colour.** A soft pool under the focused tile glides with the cursor and catches
+  the edge of the glass.
+
 ## 1.7.13 — 2027-01-02
 
 ### Added

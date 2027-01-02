@@ -111,6 +111,11 @@ public class MainActivity extends Activity {
     private ImageView wallBack, wallFront;
     /** The depth clock's land, and the photo layer it was cut from; see {@link #syncDepth}. */
     private ImageView depth, depthPhoto;
+    /** The focused card's own picture over the wallpaper, and the address it came from. */
+    private ImageView backdrop;
+    private String backdropUrl = "";
+    private final Runnable loadBackdrop = this::loadBackdrop;
+    private DockLight dockLight;
     /** The photo pixels make-depth.py's masks cover: its REGION's top-left corner. */
     static final int DEPTH_X = 80, DEPTH_Y = 60;
     private final Matrix depthM = new Matrix(), depthLast = new Matrix();
@@ -316,12 +321,14 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        // One place hears every focus move on the screen; the parallax is its only listener.
+        // One place hears every focus move on the screen: the parallax, the backdrop and the dock's light.
         // The grid's floor follows the cursor: it belongs to a grid tile, not to a chip, the block,
         // the dock or a card. Leaving it on dimmed Home after moving back up.
         rootView.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
             leanWallpaper(now);
             dimBackdrop(gridCards.contains(now));
+            backdropFor(now);
+            lightDock(now);
         });
 
         IntentFilter pf = new IntentFilter();
@@ -515,6 +522,10 @@ public class MainActivity extends Activity {
         bottomWash = new View(this);
         bottomWash.setBackground(HomeTheme.bottomWash());
         root.addView(bottomWash, lp(-1, dp(340), Gravity.BOTTOM, 0, 0, 0, 0));
+        // The card under the cursor, full screen: see backdropFor. Its washes are painted in.
+        backdrop = wallpaperLayer();
+        backdrop.setAlpha(0f);
+        root.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
         // Over the wallpaper, under everything else: the time of day, then the weather.
         todVeil = new View(this);
         root.addView(todVeil, new FrameLayout.LayoutParams(-1, -1));
@@ -1187,6 +1198,7 @@ public class MainActivity extends Activity {
             out.root.animate().alpha(0f).setDuration(HomeTheme.MS_FOCUS).withLayer().start();
             front = back;
             cur = i;
+            if (root.isFocused()) backdropFor(root);   // the programme under the cursor ended
         }
     }
 
@@ -1595,7 +1607,9 @@ public class MainActivity extends Activity {
         GradientDrawable pillGlass = HomeTheme.glassPill(HomeTheme.DOCK_PILL_RADIUS,
                 getResources().getDisplayMetrics().density);
         glasses.add(pillGlass);
-        dockPillRow.setBackground(pillGlass);
+        dockLight = new DockLight(getResources().getDisplayMetrics().density, HomeTheme.DOCK_PILL_RADIUS);
+        dockPillRow.setBackground(new android.graphics.drawable.LayerDrawable(
+                new Drawable[]{pillGlass, dockLight}));
         return dockPillRow;
     }
 
@@ -4442,7 +4456,7 @@ public class MainActivity extends Activity {
             depth.setImageMatrix(depthM);
         }
         // The photo's fade, and the block's: dimmed for Continue Watching, the land dims with it.
-        float a = photo.getAlpha() * statusBlock.getAlpha();
+        float a = photo.getAlpha() * statusBlock.getAlpha() * (1f - backdrop.getAlpha());
         if (depth.getAlpha() != a) depth.setAlpha(a);
         int tint = todVeil.getBackground() instanceof android.graphics.drawable.ColorDrawable
                 ? ((android.graphics.drawable.ColorDrawable) todVeil.getBackground()).getColor() : 0;
@@ -4600,6 +4614,90 @@ public class MainActivity extends Activity {
         a.setDuration(HomeTheme.MS_TILT);
         a.setInterpolator(HomeTheme.ease());
         a.start();
+    }
+
+    // ---------------------------------------------------------------- backdrop and dock light
+
+    /**
+     * Resting on a card puts its picture behind the whole screen, as the tvOS top shelf does; any
+     * other row brings the wallpaper back. It waits for the cursor to settle, so passing over a
+     * card loads nothing.
+     */
+    private void backdropFor(View focus) {
+        Feed.Item it = null;
+        for (Deck d : decks()) if (d != null && d.root == focus && d.cur < d.items.size()) it = d.items.get(d.cur);
+        if (focus != null && focus.getTag() instanceof Feed.Item) it = (Feed.Item) focus.getTag();
+        String url = it == null || !it.isStill() ? "" : it.image;
+        if (url.equals(backdropUrl)) return;
+        backdropUrl = url;
+        handler.removeCallbacks(loadBackdrop);
+        if (url.isEmpty()) clearBackdrop();
+        else handler.postDelayed(loadBackdrop, 400);
+    }
+
+    private void loadBackdrop() {
+        final String url = backdropUrl;
+        new Thread(() -> {
+            Bitmap raw = Net.image(url, 4000, 4000, 1, NOW_PIXELS), made = null;
+            // A portrait poster would be a strip of itself, blown up: those keep the wallpaper.
+            if (raw != null && raw.getWidth() > raw.getHeight() * 1.3f) try {
+                made = raw.copy(Bitmap.Config.ARGB_8888, true);
+                if (made != null) {
+                    bakeWashes(made);
+                    Canvas c = new Canvas(made);
+                    c.drawColor(0x40000000);   // artwork is busier than the wallpapers: the words come first
+                    GradientDrawable left = HomeTheme.leftWash();
+                    left.setBounds(0, 0, made.getWidth(), made.getHeight());
+                    left.draw(c);
+                    made.prepareToDraw();
+                }
+            } catch (OutOfMemoryError e) {
+                made = null;
+            }
+            final Bitmap bm = made;
+            runOnUiThread(() -> {
+                if (!url.equals(backdropUrl) || isDestroyed()) return;
+                if (bm == null) clearBackdrop();
+                else showBackdrop(new BitmapDrawable(getResources(), bm));
+            });
+        }).start();
+    }
+
+    private void showBackdrop(Drawable next) {
+        Drawable was = backdrop.getDrawable();
+        if (was instanceof android.graphics.drawable.TransitionDrawable)
+            was = ((android.graphics.drawable.TransitionDrawable) was).getDrawable(1);
+        if (was != null && backdrop.getAlpha() > 0.5f) {   // card to card: one picture into the next
+            android.graphics.drawable.TransitionDrawable t =
+                    new android.graphics.drawable.TransitionDrawable(new Drawable[]{was, next});
+            backdrop.setImageDrawable(t);
+            t.startTransition(HomeTheme.MS_FADE);
+        } else {
+            backdrop.setImageDrawable(next);
+            float from = motion() ? 1.05f : 1f;   // it settles into place as it arrives
+            backdrop.setScaleX(from);
+            backdrop.setScaleY(from);
+        }
+        backdrop.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(HomeTheme.MS_FADE * 2)
+                .setInterpolator(HomeTheme.ease()).withEndAction(null).start();
+    }
+
+    private void clearBackdrop() {
+        backdrop.animate().alpha(0f).setDuration(HomeTheme.MS_FADE).withEndAction(() -> {
+            if (backdropUrl.isEmpty()) backdrop.setImageDrawable(null);   // let the picture go
+        }).start();
+    }
+
+    private void lightDock(View focus) {
+        if (focus == null || focus != dockAppsSlot && !dockCards.contains(focus)) {
+            dockLight.off(true);
+            return;
+        }
+        final int color = focus.getTag() instanceof App ? ((App) focus.getTag()).color : 0;
+        // Posted: on the first focus of a start the tile has no place yet.
+        focus.post(() -> {
+            if (focus.isFocused()) dockLight.to(focus.getLeft() + focus.getWidth() / 2f, color, motion());
+        });
     }
 
     /** The screen's rows, so a move within one can be told from a move between two. */
