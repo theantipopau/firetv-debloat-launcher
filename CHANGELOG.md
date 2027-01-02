@@ -3,7 +3,7 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
-## 1.7.13 — unreleased
+## 1.7.13 — 2027-01-02
 
 ### Added
 - **The screensaver doubles as a dashboard.** A heading of your own (`saver_title`), a small graph of the day's
