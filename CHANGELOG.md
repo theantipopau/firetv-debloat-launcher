@@ -3,7 +3,7 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
-## 1.7.14 — unreleased
+## 1.7.14 — 2027-01-02
 
 ### Added
 - **The screen behind follows the card you are on.** Resting on a live, Plex or Continue Watching card puts its
