@@ -3,6 +3,12 @@
 All notable changes to the Fire TV Debloat Launcher. Versions match `versionName` in
 [`launcher/AndroidManifest.xml`](launcher/AndroidManifest.xml).
 
+## 1.7.15 — 2027-01-02
+
+### Fixed
+- **The cursor could jump from the dock to the clock by itself.** When Fire OS reported an app change, which it often
+  does just after a restart, the dock was rebuilt and the cursor did not come back to the app it was on.
+
 ## 1.7.14 — 2027-01-02
 
 ### Added

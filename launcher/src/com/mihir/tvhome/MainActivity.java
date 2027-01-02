@@ -3484,6 +3484,10 @@ public class MainActivity extends Activity {
             return c != 0 ? c : x.label.compareToIgnoreCase(y.label);
         });
 
+        // Asked before the tiles go: a focused view that is removed hands the cursor to the first
+        // focusable on the screen, the clock, and that would pass for the viewer's own choice.
+        View last = getCurrentFocus();
+        boolean onAppsSlot = last != null && last == dockAppsSlot;
         dockPillRow.removeAllViews();
         grid.removeAllViews();
         dockCards.clear();
@@ -3536,7 +3540,7 @@ public class MainActivity extends Activity {
         // found by package (ids do not survive a rebuild): the one just moved, or the one that had
         // it. A cold start has no choice yet: the framework focuses the backdrop or the clock first,
         // and keeping that is why Home used to open on the clock after the dock was built.
-        View last = getCurrentFocus();
+        if (onAppsSlot) last = dockAppsSlot;
         if (!userNavigated) last = null;
         if (last != null && last.getTag() instanceof App) last = null;
         if (last == null && pendingFocusPkg != null) last = appTile(pendingFocusPkg);
